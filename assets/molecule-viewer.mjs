@@ -2,7 +2,7 @@ import {GIFEncoder, quantize, applyPalette} from './gifenc.mjs';
 import {Muxer, ArrayBufferTarget} from './mp4-muxer.mjs';
 import {drawLabelCanvas} from './molecule-labels.mjs';
 import {moleculeGeometry, lightDirection} from './molecule-scene.mjs';
-import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump} from './molecule-analysis.mjs?v=4';
+import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame} from './molecule-analysis.mjs?v=5';
 
 export const animationWidths = [640, 960, 1280, 1920, 2560, 3840];
 export const videoFrameRates = [24, 30, 60];
@@ -289,6 +289,10 @@ if (typeof document !== 'undefined') {
   let modelAtoms = [];
   let measurements = [];
   let trajectory = [];
+  let indexedDump = null;
+  let frameRequest = 0;
+  let frameLoading = false;
+  let displayedFrame = 0;
   let trajectoryTimer = null;
   let currentLabel = '';
   const elementColors = new Map();
@@ -883,8 +887,17 @@ if (typeof document !== 'undefined') {
     $('molecule-play').setAttribute('aria-pressed', 'false');
   }
 
-  function setFrame(index) {
-    const frame = trajectory[index]; if (!frame) return;
+  const frameCount = () => indexedDump ? indexedDump.offsets.length : trajectory.length;
+  async function setFrame(index) {
+    const request = ++frameRequest, source = indexedDump;
+    try {
+    const frame = source ? await readDumpFrame(source.file, source.offsets, index) : trajectory[index];
+    if (request !== frameRequest || source !== indexedDump || !frame) return;
+    const ids = new Map(modelAtoms.map(atom => [atom.serial, atom.lammpsType]));
+    if (frame.atoms.length !== ids.size || frame.atoms.some(atom => ids.get(atom.id) !== atom.type)) throw new Error('Dump atom IDs and types must match the loaded structure in every frame.');
+    const hasUnwrapped = frame.atoms.every(atom => atom.unwrapped);
+    $('molecule-wrap').options[0].disabled = !hasUnwrapped;
+    if (!hasUnwrapped && $('molecule-wrap').value === 'unwrapped') { $('molecule-wrap').value = 'wrapped'; message('This frame has no unwrapped coordinates; showing wrapped positions.'); }
     const positions = new Map(frame.atoms.map(atom => [atom.id, atom]));
     const mode = $('molecule-wrap').value;
     for (const atom of modelAtoms) {
@@ -892,16 +905,18 @@ if (typeof document !== 'undefined') {
       [atom.x, atom.y, atom.z] = position;
     }
     box = {cell: frame.cell};
+    displayedFrame = index;
     $('molecule-frame').value = index;
-    $('molecule-frame-value').textContent = `${index + 1} / ${trajectory.length} · step ${frame.timestep}`;
+    $('molecule-frame-value').textContent = `${index + 1} / ${frameCount()} · step ${frame.timestep}`;
     applyStyle(viewer.getModel()); drawBox(); updateAtomLabels(); updateMeasurement();
+    } catch (error) { if (request === frameRequest) { stopTrajectory(); $('molecule-frame').value = displayedFrame; message(`Could not read frame ${index + 1}: ${error.message}`, true); } }
   }
 
   function loadTrajectory(frames) {
     if (!hasModel || !modelAtoms.every(a => Number.isSafeInteger(a.serial) && a.lammpsType != null)) throw new Error('Load the matching LAMMPS data structure first.');
     const ids = new Map(modelAtoms.map(atom => [atom.serial, atom.lammpsType]));
     if (frames[0].atoms.length !== ids.size || frames[0].atoms.some(atom => ids.get(atom.id) !== atom.type)) throw new Error('Dump atom IDs and types must match the loaded structure.');
-    trajectory = frames;
+    indexedDump = null; trajectory = frames;
     const unwrappedAvailable = frames.every(frame => frame.atoms.every(atom => atom.unwrapped));
     $('molecule-wrap').options[0].disabled = !unwrappedAvailable;
     if (!unwrappedAvailable) $('molecule-wrap').value = 'wrapped';
@@ -923,7 +938,7 @@ if (typeof document !== 'undefined') {
     atomOverrides.clear();
     selectedAtom = -1;
     measurements = [];
-    stopTrajectory(); trajectory = [];
+    stopTrajectory(); trajectory = []; indexedDump = null; frameRequest++;
     $('molecule-trajectory-playback').hidden = true;
     $('molecule-measure-result').textContent = 'Click an atom or enter an ID to inspect it.';
     $('molecule-filter-type').value = ''; $('molecule-filter-id').value = '';
@@ -992,23 +1007,37 @@ if (typeof document !== 'undefined') {
   $('molecule-filter-reset').addEventListener('click', () => { $('molecule-filter-type').value = ''; $('molecule-filter-id').value = ''; if (hasModel) updateFilter(); });
   $('molecule-dump').addEventListener('change', async event => {
     const file = event.target.files[0]; if (!file) return;
-    const current = loadId;
+    const current = ++loadId;
     try {
-      if (file.size > 25000000) throw new Error('Choose a dump under 25 MB.');
-      message(`Reading ${file.name}…`);
-      const frames = parseDump(await file.text()); if (current !== loadId) return;
-      stopTrajectory(); loadTrajectory(frames);
-    } catch (error) { message(error.message, true); }
+      if (!hasModel || !modelAtoms.every(a => Number.isSafeInteger(a.serial) && a.lammpsType != null)) throw new Error('Load the matching LAMMPS data structure first.');
+      message(`Indexing ${file.name}…`);
+      const offsets = await indexDump(file, (done, total) => {
+        if (current !== loadId) throw new Error('Loading cancelled.');
+        message(`Indexing ${file.name}: ${Math.floor(done / total * 100)}%`);
+      });
+      const first = await readDumpFrame(file, offsets, 0); if (current !== loadId) return;
+      const ids = new Map(modelAtoms.map(atom => [atom.serial, atom.lammpsType]));
+      if (first.atoms.length !== ids.size || first.atoms.some(atom => ids.get(atom.id) !== atom.type)) throw new Error('Dump atom IDs and types must match the loaded structure.');
+      stopTrajectory(); frameRequest++; trajectory = []; indexedDump = {file, offsets};
+      $('molecule-frame').max = offsets.length - 1;
+      $('molecule-trajectory-playback').hidden = false; $('molecule-box-controls').hidden = false;
+      await setFrame(0);
+      if (current === loadId) message(`Loaded ${offsets.length} frames. The dump is read locally as needed.`);
+    } catch (error) { if (current === loadId) message(error.message, true); }
     finally { event.target.value = ''; }
   });
   $('molecule-frame').addEventListener('input', event => setFrame(Number(event.target.value)));
   $('molecule-play').addEventListener('click', () => {
     if (trajectoryTimer) return stopTrajectory();
     $('molecule-play').textContent = 'Pause'; $('molecule-play').setAttribute('aria-pressed', 'true');
-    trajectoryTimer = setInterval(() => setFrame((Number($('molecule-frame').value) + 1) % trajectory.length), 200);
+    trajectoryTimer = setInterval(async () => {
+      if (frameLoading) return;
+      frameLoading = true;
+      try { await setFrame((Number($('molecule-frame').value) + 1) % frameCount()); } finally { frameLoading = false; }
+    }, 200);
   });
   $('molecule-wrap').addEventListener('change', () => {
-    if (trajectory.length) return setFrame(Number($('molecule-frame').value));
+    if (frameCount()) return setFrame(Number($('molecule-frame').value));
     for (const atom of modelAtoms) if (atom[$('molecule-wrap').value]) [atom.x, atom.y, atom.z] = atom[$('molecule-wrap').value];
     if (hasModel) { applyStyle(viewer.getModel()); drawBox(); updateAtomLabels(); updateMeasurement(); }
   });
@@ -1021,6 +1050,7 @@ if (typeof document !== 'undefined') {
     const blob = new Blob([JSON.stringify(scene)], {type:'application/json'});
     if (blob.size > 25000000) return message('Scene exceeds the 25 MB restore limit. Use a smaller trajectory.', true);
     downloadBlob(blob, 'molecule-scene.json');
+    if (indexedDump) message('Scene saved at the current frame. Reopen the dump to restore trajectory playback.');
   });
   $('molecule-scene-open').addEventListener('change', async event => {
     const file = event.target.files[0]; if (!file) return;

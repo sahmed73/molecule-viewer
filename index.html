@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
-    <link rel="stylesheet" href="assets/molecule-viewer.css?v=4">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=5">
     <script type="module" src="assets/site-chrome.mjs"></script>
   </head>
 
@@ -141,7 +141,7 @@
                   <legend>Trajectory</legend>
                   <label for="molecule-dump">LAMMPS dump</label>
                   <input id="molecule-dump" type="file" accept=".dump,.lammpstrj,.txt">
-                  <small>Load a matching LAMMPS data file first. Bonds remain fixed during playback; files stay on your device.</small>
+                  <small>Load a matching LAMMPS data file first. Large dumps are indexed locally, then read frame by frame. Bonds remain fixed during playback.</small>
                   <div id="molecule-trajectory-playback" hidden>
                     <label for="molecule-frame">Frame <output id="molecule-frame-value"></output></label>
                     <input id="molecule-frame" type="range" min="0" max="0" value="0" step="1">
@@ -414,7 +414,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=4"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=5"></script>
       </div>
     </main>
 

@@ -63,11 +63,13 @@ geometry, GIF encoding, and that every example in the dropdown has a valid MOL f
   `id`, `type`, and `x y z`, `xu yu zu`, `xs ys zs`, or `xsu ysu zsu`. Atom IDs and
   types must stay constant. Image flags (`ix iy iz`) or unwrapped coordinates are
   required for the unwrapped view; reactive bond changes are not inferred from dump
-  coordinates. Orthogonal, restricted and general triclinic dump boxes are supported. Files
-  are limited to 25 MB, 1,000 frames, and one million atom positions.
-- Save scene downloads a JSON file containing the structure, trajectory, camera,
-  measurement, and visual controls. Opening a scene restores it locally; scene files
-  larger than 25 MB cannot be restored.
+  coordinates. Orthogonal, restricted and general triclinic dump boxes are supported.
+  Dumps are indexed locally and read one frame at a time, including multi-gigabyte files;
+  each frame is limited to 20,000 atoms and 100 MB. Indexing large files takes time.
+- Save scene downloads a JSON file containing the current structure, camera,
+  measurement, and visual controls. A locally indexed dump is not embedded: reopen it
+  after restoring the scene to resume playback. Older embedded trajectories still restore.
+  Scene files larger than 25 MB cannot be restored.
 - The Examples dropdown lists the MOL files in `assets/examples/`; each `<option>` in
   `index.html` names its file. Lubricant examples: PAO, ZDDP (dibutyl, with an
   illustrative Zn–S arrangement), ZDDP (sec-hexyl), and ADPA. Well-known molecules

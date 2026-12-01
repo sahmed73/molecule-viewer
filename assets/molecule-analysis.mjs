@@ -41,6 +41,37 @@ export function measure(points) {
   return Math.atan2(dot(cross(axis, vu), wu), dot(vu, wu)) * 180 / Math.PI;
 }
 
+// Index byte offsets so large local dumps can be read one frame at a time.
+export async function indexDump(file, progress = () => {}, chunkSize = 8 * 1024 * 1024) {
+  const marker = new TextEncoder().encode('ITEM: TIMESTEP');
+  const offsets = []; let tail = new Uint8Array(0);
+  for (let start = 0; start < file.size; start += chunkSize) {
+    const chunk = new Uint8Array(await file.slice(start, start + chunkSize).arrayBuffer());
+    const bytes = new Uint8Array(tail.length + chunk.length); bytes.set(tail); bytes.set(chunk, tail.length);
+    const base = start - tail.length;
+    for (let i = bytes.indexOf(marker[0]); i >= 0; i = bytes.indexOf(marker[0], i + 1)) {
+      const offset = base + i;
+      if (offset <= (offsets.at(-1) ?? -1) || (offset !== 0 && (i === 0 || bytes[i-1] !== 10))) continue;
+      if (i + marker.length >= bytes.length) continue;
+      if (marker.every((value, j) => bytes[i+j] === value) && (bytes[i+marker.length] === 10 || bytes[i+marker.length] === 13)) offsets.push(offset);
+    }
+    tail = bytes.slice(-Math.min(bytes.length, marker.length + 1));
+    progress(Math.min(start + chunk.length, file.size), file.size);
+  }
+  if (!offsets.length) throw new Error('No LAMMPS dump frames found.');
+  return offsets;
+}
+
+export async function readDumpFrame(file, offsets, index) {
+  if (!Number.isInteger(index) || index < 0 || index >= offsets.length) throw new Error('Invalid trajectory frame.');
+  const start = offsets[index], end = offsets[index + 1] ?? file.size;
+  // shortcut: bound a single frame's text allocation; use a streaming row parser for larger individual frames.
+  if (end - start > 100000000) throw new Error('A single dump frame exceeds the 100 MB frame limit.');
+  const frames = parseDump(await file.slice(start, end).text());
+  if (frames.length !== 1) throw new Error('Invalid dump frame.');
+  return frames[0];
+}
+
 export function parseDump(text) {
   const lines = text.trim().split(/\r?\n/); let i = 0; const frames = [];
   const next = () => { if (i >= lines.length) throw new Error('Incomplete LAMMPS dump.'); return lines[i++].trim(); };

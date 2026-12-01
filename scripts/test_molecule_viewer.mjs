@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth} from '../assets/molecule-viewer.mjs';
 import {moleculeGeometry, lightDirection} from '../assets/molecule-scene.mjs';
 import {GIFEncoder, quantize, applyPalette} from '../assets/gifenc.mjs';
-import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump} from '../assets/molecule-analysis.mjs';
+import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump, indexDump, readDumpFrame} from '../assets/molecule-analysis.mjs';
 
 const data = `LAMMPS data file
 
@@ -54,6 +54,16 @@ assert.ok(Math.abs(Math.abs(measure([[1,0,0],[0,0,0],[0,1,0],[0,1,1]]))-90) < 1e
 assert.throws(() => measure([[0,0,0],[0,0,0],[1,0,0]]), /undefined/);
 const dump = `ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS xy xz yz pp pp pp\n0 13 2\n0 13 1\n0 10 3\nITEM: ATOMS id type xs ys zs ix iy iz\n2 2 0.02 0.5 0.5 1 0 0\n7 1 0.98 0.5 0.5 0 0 0\nITEM: TIMESTEP\n10\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS xy xz yz pp pp pp\n0 13 2\n0 13 1\n0 10 3\nITEM: ATOMS id type xs ys zs ix iy iz\n7 1 0.9 0.5 0.5 0 0 0\n2 2 0.1 0.5 0.5 1 0 0\n`;
 const frames = parseDump(dump);
+const indexed = new Blob([dump.repeat(1100)]);
+const offsets = await indexDump(indexed, () => {}, 101);
+assert.equal(offsets.length, 2200);
+assert.deepEqual(await readDumpFrame(indexed, offsets, 1), frames[1]);
+assert.deepEqual(await readDumpFrame(indexed, offsets, 2199), frames[1]);
+await assert.rejects(() => readDumpFrame(indexed, offsets, 2200), /Invalid trajectory frame/);
+const largeDump = new Blob(['\n'.repeat(26000000), dump]);
+const largeOffsets = await indexDump(largeDump);
+assert.equal(largeOffsets.length, 2);
+assert.deepEqual(await readDumpFrame(largeDump, largeOffsets, 1), frames[1]);
 assert.equal(frames.length, 2);
 assert.deepEqual(frames[0].atoms.map(a => a.id), [2,7]);
 assert.deepEqual(frames[0].cell.vectors, [[10,0,0],[2,10,0],[1,3,10]]);
