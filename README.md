@@ -4,13 +4,13 @@ A browser-based viewer for molecules and LAMMPS simulation structures, with cust
 colors and labels, a Studio renderer (materials, lights, shadows, ambient
 occlusion), and high-resolution image, GIF, and MP4 exports.
 
-Live at **https://sahmed73.github.io/molecule-viewer/**.
+Live at **https://shihabahmed.com/molecule-viewer/**.
 
 ## How it is published
 
 GitHub Pages serves this repository from the root of the `main` branch. Because the
 account's user site is `sahmed73.github.io`, a repository named `molecule-viewer` is
-published at `sahmed73.github.io/molecule-viewer/`, inside the website. Every push to
+published at `shihabahmed.com/molecule-viewer/`, inside the website. Every push to
 `main` goes live within a minute or two; nothing has to change in the website
 repository. `.nojekyll` makes Pages serve the files as they are.
 
@@ -48,6 +48,26 @@ geometry, GIF encoding, and that every example in the dropdown has a valid MOL f
 
 - Structure files (LAMMPS `.data`, MOL/SDF, PDB, XYZ) are read in the browser and never
   uploaded.
+- The Analyze panel measures distances, angles, and dihedrals using displayed
+  coordinates; distance units are the file's units and no periodic minimum-image
+  correction is applied. LAMMPS atom ID, type, molecule ID, and charge are available
+  where present, and atoms can be filtered by type or molecule ID.
+- LAMMPS data files support orthogonal, restricted and general triclinic boxes.
+  Data files do not record boundary conditions, so
+  wrapping assumes all three directions are periodic. Unwrapped coordinates use
+  image flags if present; otherwise bonded atoms are reconstructed by assuming each
+  fractional bond displacement is less than half a cell. This may be inaccurate for
+  longer bonds or strongly skewed cells; use image flags when available. Wrapped bonds
+  may cross the entire display box.
+- For trajectory playback, load a matching LAMMPS data file, then a text dump with
+  `id`, `type`, and `x y z`, `xu yu zu`, `xs ys zs`, or `xsu ysu zsu`. Atom IDs and
+  types must stay constant. Image flags (`ix iy iz`) or unwrapped coordinates are
+  required for the unwrapped view; reactive bond changes are not inferred from dump
+  coordinates. Orthogonal, restricted and general triclinic dump boxes are supported. Files
+  are limited to 25 MB, 1,000 frames, and one million atom positions.
+- Save scene downloads a JSON file containing the structure, trajectory, camera,
+  measurement, and visual controls. Opening a scene restores it locally; scene files
+  larger than 25 MB cannot be restored.
 - The Examples dropdown lists the MOL files in `assets/examples/`; each `<option>` in
   `index.html` names its file. Lubricant examples: PAO, ZDDP (dibutyl, with an
   illustrative Zn–S arrangement), ZDDP (sec-hexyl), and ADPA. Well-known molecules

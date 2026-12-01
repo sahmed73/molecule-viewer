@@ -88,3 +88,20 @@
   .molecule-panel { grid-template-columns: 1fr; }
   .molecule-stage { height: 380px; }
 }
+
+.molecule-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; position: sticky; top: 0; z-index: 3; padding: 5px; background: #eef3f7; border-radius: 7px; }
+.molecule-tabs button { padding: 7px 3px; border: 0; background: transparent; font-size: .8rem; }
+.molecule-tabs button[aria-pressed="true"] { color: #174a78; background: white; box-shadow: 0 1px 3px #0002; font-weight: 700; }
+.molecule-inputs section[hidden] { display: none; }
+.molecule-inputs section { min-width: 0; padding: 4px 2px 18px; }
+.molecule-scene-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.molecule-file-button { display: inline-block !important; border: 1px solid var(--rule); border-radius: 4px; padding: 6px 10px; font-size: .82rem; cursor: pointer; }
+.molecule-file-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.molecule-file-button:focus-within { outline: 2px solid var(--link); outline-offset: 2px; }
+#molecule-atom-info, #molecule-measure-result { font-size: .85rem; overflow-wrap: anywhere; }
+#molecule-trajectory-controls input[type="file"] { margin: 8px 0; }
+@media (max-width: 700px) { .molecule-view { display: contents; } .molecule-stage { grid-row: 1; } .molecule-inputs { grid-row: 2; } .molecule-view-options { grid-row: 3; } }
+.molecule-disclosure { border-top: 1px solid var(--rule); padding: 9px 0; }
+.molecule-disclosure summary { cursor: pointer; font-size: .85rem; font-weight: 600; }
+.molecule-disclosure[hidden] { display: none; }
+.molecule-disclosure .molecule-appearance { margin-top: 8px; }

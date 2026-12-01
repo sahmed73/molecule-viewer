@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Molecule viewer | Shihab Ahmed</title>
     <meta name="description" content="Explore molecules and LAMMPS structures in 3D, customize colors and labels, and export images or rotation animations.">
-    <link rel="canonical" href="https://sahmed73.github.io/molecule-viewer/">
+    <link rel="canonical" href="https://shihabahmed.com/molecule-viewer/">
     <meta property="og:title" content="Molecule viewer">
     <meta property="og:description" content="Explore molecules and LAMMPS structures in 3D, customize colors and labels, and export images or rotation animations.">
-    <meta property="og:url" content="https://sahmed73.github.io/molecule-viewer/">
+    <meta property="og:url" content="https://shihabahmed.com/molecule-viewer/">
     <meta property="og:site_name" content="Shihab Ahmed">
     <meta property="og:type" content="website">
     <meta name="twitter:card" content="summary">
@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
-    <link rel="stylesheet" href="assets/molecule-viewer.css">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=4">
     <script type="module" src="assets/site-chrome.mjs"></script>
   </head>
 
@@ -47,6 +47,13 @@
 
           <div class="molecule-panel">
             <div class="molecule-inputs">
+              <nav class="molecule-tabs" aria-label="Viewer tools">
+                <button type="button" data-panel="load" aria-pressed="true">Open</button>
+                <button type="button" data-panel="analyze" aria-pressed="false">Analyze</button>
+                <button type="button" data-panel="appearance" aria-pressed="false">Style</button>
+                <button type="button" data-panel="render" aria-pressed="false">Lighting</button>
+              </nav>
+              <section data-tool-panel="load" aria-label="Open structures">
               <label for="molecule-file">Structure file</label>
               <input id="molecule-file" type="file" accept=".data,.mol,.sdf,.pdb,.xyz">
               <small>Supports LAMMPS <code>.data</code> (full, molecular, atomic, or charge atom style), MOL/SDF, PDB, and XYZ. Local files stay in your browser.</small>
@@ -104,6 +111,45 @@
                 <small id="molecule-example-note">Lubricant molecules from my research, plus well-known molecules from everyday life, medicine, and biology.</small>
               </div>
 
+              <div class="molecule-scene-actions">
+                <button id="molecule-scene-save" type="button" disabled>Save scene</button>
+                <label class="molecule-file-button">Open scene <input id="molecule-scene-open" type="file" accept=".json,application/json"></label>
+                <small>Scene files keep the structure and visual settings on your device.</small>
+              </div>
+              </section>
+              <section data-tool-panel="analyze" aria-label="Analyze structure" hidden>
+                <fieldset class="molecule-appearance">
+                  <legend>Measure</legend>
+                  <label for="molecule-measure">Measurement</label>
+                  <select id="molecule-measure"><option value="0">Select atom</option><option value="2">Distance (2 atoms)</option><option value="3">Angle (3 atoms)</option><option value="4">Dihedral (4 atoms)</option></select>
+                  <label for="molecule-pick-id">Atom ID or index</label>
+                  <div class="molecule-input-row"><input id="molecule-pick-id" type="number" min="1" step="1" placeholder="Atom ID"><button id="molecule-pick-add" type="button">Select</button></div>
+                  <p id="molecule-measure-result" class="molecule-color-heading" aria-live="polite">Click an atom or enter an ID to inspect it.</p>
+                  <button id="molecule-measure-clear" type="button">Clear measurement</button>
+                  <small>Measurements use the positions displayed, without a periodic minimum-image correction. Units follow the input file.</small>
+                  <p id="molecule-atom-info">No atom selected.</p>
+                </fieldset>
+                <fieldset id="molecule-filter-controls" class="molecule-appearance" hidden>
+                  <legend>Filter atoms</legend>
+                  <label for="molecule-filter-type">Atom type</label>
+                  <select id="molecule-filter-type"><option value="">All types</option></select>
+                  <label for="molecule-filter-id">Molecule ID</label>
+                  <select id="molecule-filter-id"><option value="">All molecules</option></select>
+                  <button id="molecule-filter-reset" type="button">Show all atoms</button>
+                </fieldset>
+                <fieldset id="molecule-trajectory-controls" class="molecule-appearance">
+                  <legend>Trajectory</legend>
+                  <label for="molecule-dump">LAMMPS dump</label>
+                  <input id="molecule-dump" type="file" accept=".dump,.lammpstrj,.txt">
+                  <small>Load a matching LAMMPS data file first. Bonds remain fixed during playback; files stay on your device.</small>
+                  <div id="molecule-trajectory-playback" hidden>
+                    <label for="molecule-frame">Frame <output id="molecule-frame-value"></output></label>
+                    <input id="molecule-frame" type="range" min="0" max="0" value="0" step="1">
+                    <button id="molecule-play" type="button" aria-pressed="false">Play</button>
+                  </div>
+                </fieldset>
+              </section>
+              <section data-tool-panel="appearance" aria-label="Appearance" hidden>
               <fieldset class="molecule-appearance">
                 <legend>Appearance</legend>
                 <label for="molecule-atom-size">Atom size <output id="molecule-atom-size-value">1.0×</output></label>
@@ -155,6 +201,7 @@
                   <button id="molecule-picked-reset" type="button" disabled>Use element color</button>
                 </div>
               </fieldset>
+              <details class="molecule-disclosure"><summary>Element label settings</summary>
               <fieldset class="molecule-appearance molecule-label-settings">
                 <legend>Element labels</legend>
                 <label for="molecule-label-scope">Label atoms</label>
@@ -201,6 +248,9 @@
                 <input id="molecule-label-opacity" type="range" min="0" max="1" step="0.05" value="0.9">
                 <small>Turn on “Show element labels” beside the viewer. These settings also style the selected atom label.</small>
               </fieldset>
+              </details>
+              </section>
+              <section data-tool-panel="render" aria-label="Lighting and box" hidden>
               <fieldset id="molecule-render-settings" class="molecule-appearance">
                 <legend>Lighting and rendering</legend>
                 <label for="molecule-renderer">Renderer</label>
@@ -210,8 +260,8 @@
                 </select>
                 <small>Studio renders the same view with three.js: glossy or matte materials, several lights, soft shadows, and ambient occlusion. It needs a capable graphics card for large structures.</small>
 
-                <div class="molecule-studio-only" hidden>
-                  <p class="molecule-color-heading">Material</p>
+                <details class="molecule-studio-only molecule-disclosure" hidden>
+                  <summary>Material</summary>
                   <label for="molecule-material-preset">Finish</label>
                   <select id="molecule-material-preset">
                     <option value="">Custom</option>
@@ -230,9 +280,9 @@
                   <input id="molecule-clearcoat" type="range" min="0" max="1" step="0.01" value="0.2">
                   <label for="molecule-reflections">Reflections <output id="molecule-reflections-value">0.08</output></label>
                   <input id="molecule-reflections" type="range" min="0" max="1.5" step="0.01" value="0.08">
-                </div>
+                </details>
 
-                <p class="molecule-color-heading">Main light</p>
+                <details class="molecule-disclosure"><summary>Main light</summary>
                 <label for="molecule-light-brightness">Brightness <output id="molecule-light-brightness-value">1×</output></label>
                 <input id="molecule-light-brightness" type="range" min="0" max="2.5" step="0.05" value="1" data-unit="×">
                 <label for="molecule-light-azimuth">Direction, left to right <output id="molecule-light-azimuth-value">11°</output></label>
@@ -240,8 +290,10 @@
                 <label for="molecule-light-elevation">Direction, below to above <output id="molecule-light-elevation-value">11°</output></label>
                 <input id="molecule-light-elevation" type="range" min="-90" max="90" step="1" value="11" data-unit="°">
                 <label class="molecule-inline-color" for="molecule-light-color">Light color <input id="molecule-light-color" type="color" value="#ffffff"></label>
+                </details>
 
-                <div class="molecule-studio-only" hidden>
+                <details class="molecule-studio-only molecule-disclosure" hidden>
+                  <summary>More lights, shadows and exposure</summary>
                   <p class="molecule-color-heading">More lights</p>
                   <label for="molecule-fill-light">Fill light <output id="molecule-fill-light-value">0.2</output></label>
                   <input id="molecule-fill-light" type="range" min="0" max="2" step="0.05" value="0.2">
@@ -275,9 +327,9 @@
                   </select>
                   <label for="molecule-exposure">Exposure <output id="molecule-exposure-value">0.9</output></label>
                   <input id="molecule-exposure" type="range" min="0.2" max="2.5" step="0.05" value="0.9">
-                </div>
+                </details>
 
-                <p class="molecule-color-heading">Camera and scene</p>
+                <details class="molecule-disclosure"><summary>Camera and scene</summary>
                 <label for="molecule-projection">Projection</label>
                 <select id="molecule-projection">
                   <option value="perspective">Perspective</option>
@@ -292,14 +344,19 @@
                 <label for="molecule-outline-width">Outline width <output id="molecule-outline-width-value">0.1 Å</output></label>
                 <input id="molecule-outline-width" type="range" min="0.02" max="0.5" step="0.01" value="0.1" data-unit=" Å">
                 <label class="molecule-inline-color" for="molecule-outline-color">Outline color <input id="molecule-outline-color" type="color" value="#000000"></label>
+                </details>
               </fieldset>
               <fieldset id="molecule-box-controls" class="molecule-appearance" hidden>
                 <legend>Simulation box</legend>
+                <label for="molecule-wrap">Coordinates</label>
+                <select id="molecule-wrap"><option value="unwrapped">Unwrapped</option><option value="wrapped">Wrapped</option></select>
+                <small>Data files assume periodicity in all directions. Wrapped bonds may span the box; use unwrapped coordinates to inspect bonds.</small>
                 <label class="molecule-box-check" for="molecule-box"><input id="molecule-box" type="checkbox" checked> Show simulation box</label>
                 <label for="molecule-box-radius">Edge radius <output id="molecule-box-radius-value">0.35 Å</output></label>
                 <input id="molecule-box-radius" type="range" min="0.1" max="1" step="0.05" value="0.35">
                 <label class="molecule-box-color" for="molecule-box-color">Box color <input id="molecule-box-color" type="color" value="#2a6f97"></label>
               </fieldset>
+              </section>
             </div>
 
             <div class="molecule-view">
@@ -352,12 +409,12 @@
               </div>
             </div>
           </div>
-          <p class="molecule-help">Drag to rotate, scroll or pinch to zoom, and right drag to pan. LAMMPS files need a Masses section or element comments for element colors. Orthogonal simulation boxes are supported.</p>
+          <p class="molecule-help">Drag to rotate, scroll or pinch to zoom, and right drag to pan. LAMMPS files need a Masses section or element comments for element colors. Orthogonal and triclinic LAMMPS boxes are supported.</p>
           <p class="molecule-help">I built this molecular viewer with help from Codex (GPT-6-Sol). It is currently in beta. <a href="https://github.com/sahmed73/molecule-viewer">Source code on GitHub</a>.</p>
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=4"></script>
       </div>
     </main>
 
