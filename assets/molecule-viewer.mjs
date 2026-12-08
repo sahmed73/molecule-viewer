@@ -2,7 +2,7 @@ import {GIFEncoder, quantize, applyPalette} from './gifenc.mjs';
 import {Muxer, ArrayBufferTarget} from './mp4-muxer.mjs';
 import {drawLabelCanvas} from './molecule-labels.mjs';
 import {moleculeGeometry, lightDirection} from './molecule-scene.mjs';
-import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame} from './molecule-analysis.mjs?v=5';
+import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame, structureFacts, formulaCounts, formulaMass, hillFormula} from './molecule-analysis.mjs?v=6';
 
 export const animationWidths = [640, 960, 1280, 1920, 2560, 3840];
 export const videoFrameRates = [24, 30, 60];
@@ -295,6 +295,11 @@ if (typeof document !== 'undefined') {
   let displayedFrame = 0;
   let trajectoryTimer = null;
   let currentLabel = '';
+  let shareSource = null;
+  let drawing2d = null;
+  let rdkitReady = false;
+  let rdkitPing = null;
+  let rdkitPingedAt = 0;
   const elementColors = new Map();
   const colorPresets = {
     classic: {C: '#909090', H: '#ffffff', O: '#ff0d0d', N: '#3050f8'},
@@ -841,6 +846,7 @@ if (typeof document !== 'undefined') {
   }
 
   function visibleAtom(atom) {
+    if ($('molecule-hide-h').checked && atom.elem === 'H') return false;
     const type = $('molecule-filter-type').value, molecule = $('molecule-filter-id').value;
     return (!type || String(atom.lammpsType) === type) && (!molecule || String(atom.moleculeId) === molecule);
   }
@@ -927,8 +933,45 @@ if (typeof document !== 'undefined') {
     message(`Loaded ${frames.length} frames. ${unwrappedAvailable ? '' : 'Unwrapped coordinates unavailable; include image flags or unwrapped coordinates in the dump.'}`);
   }
 
+  function showFacts(facts) {
+    const rows = facts ? [
+      ['Formula', facts.formula || '—'],
+      [facts.molecules > 1 ? 'Total mass' : 'Molar mass', facts.mass == null ? 'unknown (an element has no tabulated weight)' : `${facts.mass.toFixed(2)} g/mol`],
+      ...(facts.atoms != null ? [['Atoms', facts.atoms.toLocaleString()], ['Heavy atoms', facts.heavyAtoms.toLocaleString()], ['Bonds', facts.bonds.toLocaleString()], ['Molecules', facts.molecules.toLocaleString()]] : []),
+    ] : [['Formula', '—']];
+    $('molecule-facts').replaceChildren(...rows.flatMap(([term, value]) => {
+      const dt = document.createElement('dt'); dt.textContent = term;
+      const dd = document.createElement('dd'); dd.textContent = value;
+      return [dt, dd];
+    }));
+  }
+
+  const factsSummary = facts => facts.molecules === 1 && facts.atoms <= 500
+    ? ` ${facts.formula}${facts.mass == null ? '' : `, ${facts.mass.toFixed(2)} g/mol`}.` : '';
+
+  // The address bar holds a shareable link for examples and SMILES; local files have none.
+  function setShare(source) {
+    shareSource = source;
+    const url = new URL(location.href);
+    url.search = '';
+    if (source) for (const [key, value] of Object.entries(source)) if (value) url.searchParams.set(key, value);
+    history.replaceState(null, '', url);
+    $('molecule-share').disabled = !source;
+  }
+
+  function leave2D() {
+    if (!drawing2d) return;
+    URL.revokeObjectURL($('molecule-2d').src);
+    $('molecule-2d').hidden = true;
+    $('molecule-2d').removeAttribute('src');
+    $('molecule-stage').classList.remove('is-2d');
+    drawing2d = null;
+  }
+
   function show(data, format, label) {
     if (!viewer) throw new Error('3D viewer could not load. Check your connection and reload.');
+    leave2D();
+    setShare(null);
     viewer.spin(false);
     $('molecule-spin').setAttribute('aria-pressed', 'false');
     $('molecule-spin').textContent = 'Rotate';
@@ -984,7 +1027,54 @@ if (typeof document !== 'undefined') {
     $('molecule-spin').disabled = false;
     $('molecule-scene-save').disabled = false;
     currentLabel = label;
-    message(`${label}: ${count.toLocaleString()} atoms${format === 'lammps' ? `, ${data.bondCount.toLocaleString()} bonds` : ''}.${format === 'lammps' && data.unknownTypes.length ? ` Unknown element types ${data.unknownTypes.join(', ')} are shown as X.` : ''}`);
+    const facts = structureFacts(modelAtoms);
+    showFacts(facts);
+    message(`${label}: ${count.toLocaleString()} atoms${format === 'lammps' ? `, ${data.bondCount.toLocaleString()} bonds` : ''}.${factsSummary(facts)}${format === 'lammps' && data.unknownTypes.length ? ` Unknown element types ${data.unknownTypes.join(', ')} are shown as X.` : ''}`);
+  }
+
+  // A 2D RDKit drawing replaces the 3D view until the next structure loads.
+  function show2D(result, label) {
+    viewer?.spin(false);
+    viewer?.clear();
+    viewer?.render();
+    hasModel = false;
+    modelAtoms = []; atomOverrides.clear(); selectedAtom = -1; measurements = [];
+    stopTrajectory(); trajectory = []; indexedDump = null; frameRequest++;
+    $('molecule-trajectory-playback').hidden = true;
+    $('molecule-box-controls').hidden = true;
+    box = null;
+    $('molecule-spin').setAttribute('aria-pressed', 'false');
+    $('molecule-spin').textContent = 'Rotate';
+    for (const id of ['molecule-save-gif', 'molecule-save-video', 'molecule-preview', 'molecule-labels', 'molecule-spin', 'molecule-scene-save']) $(id).disabled = true;
+    for (const id of ['molecule-save', 'molecule-save-svg', 'molecule-save-pdf']) $(id).disabled = false;
+    $('molecule-element-colors').textContent = 'Element colors apply to 3D structures.';
+    updatePickedAtom();
+    if (drawing2d) URL.revokeObjectURL($('molecule-2d').src);
+    drawing2d = {svg: result.svg, width: result.width || 800, height: result.height || 600};
+    const image = $('molecule-2d');
+    image.src = URL.createObjectURL(new Blob([result.svg], {type: 'image/svg+xml'}));
+    image.alt = `2D structure drawing of ${label}`;
+    image.hidden = false;
+    $('molecule-stage').classList.add('is-2d');
+    currentLabel = label;
+    const counts = formulaCounts(result.formula || '');
+    const facts = {formula: hillFormula(counts), mass: formulaMass(counts), molecules: 1};
+    showFacts(facts);
+    message(`RDKit 2D drawing: ${facts.formula}${facts.mass == null ? '' : `, ${facts.mass.toFixed(2)} g/mol`}. Choose “3D structure” to explore it in 3D.`);
+  }
+
+  // Rasterizes the 2D drawing at the export width, on white unless a transparent PNG is chosen.
+  async function render2DPng(outputWidth) {
+    const image = new Image();
+    image.src = $('molecule-2d').src;
+    await image.decode();
+    const width = Math.round(outputWidth), height = Math.round(outputWidth * drawing2d.height / drawing2d.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!$('molecule-transparent').checked) { context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height); }
+    context.drawImage(image, 0, 0, width, height);
+    return {uri: canvas.toDataURL('image/png'), width, height};
   }
 
   // Examples live in assets/examples/; each option in the dropdown names its file.
@@ -1054,6 +1144,9 @@ if (typeof document !== 'undefined') {
   });
   $('molecule-scene-open').addEventListener('change', async event => {
     const file = event.target.files[0]; if (!file) return;
+    try { await openScene(file); } finally { event.target.value = ''; }
+  });
+  async function openScene(file) {
     const current = ++loadId;
     try {
       if (file.size > 25000000) throw new Error('Choose a scene under 25 MB.');
@@ -1101,8 +1194,7 @@ if (typeof document !== 'undefined') {
       await setRenderer();
       message('Scene restored.');
     } catch (error) { message(`Could not open scene: ${error.message}`, true); }
-    finally { event.target.value = ''; }
-  });
+  }
   const exampleSelect = $('molecule-example');
   const exampleNote = $('molecule-example-note');
   const defaultExampleNote = exampleNote.textContent;
@@ -1129,13 +1221,12 @@ if (typeof document !== 'undefined') {
       const response = await fetch(new URL(`examples/${option.value}`, import.meta.url));
       if (!response.ok) throw new Error('Example file could not be loaded.');
       const text = await response.text();
-      if (current === loadId) show(text, 'sdf', `Example: ${option.textContent}`);
+      if (current === loadId) { show(text, 'sdf', `Example: ${option.textContent}`); setShare({example: option.value.replace(/\.mol$/, '')}); }
     } catch (error) { if (current === loadId) message(error.message, true); }
   });
 
-  $('molecule-file').addEventListener('change', async event => {
-    const file = event.target.files[0];
-    if (!file) return;
+  $('molecule-file').addEventListener('change', event => { if (event.target.files[0]) loadFile(event.target.files[0]); });
+  async function loadFile(file) {
     const current = ++loadId;
     clearExample();
     try {
@@ -1148,6 +1239,25 @@ if (typeof document !== 'undefined') {
       if (!format) throw new Error('Choose a .data, .mol, .sdf, .pdb, or .xyz file.');
       show(format === 'lammps' ? parseLammps(text) : text, format, file.name);
     } catch (error) { if (current === loadId) message(error.message, true); }
+  }
+
+  // Drag and drop: structure files and saved scenes can be dropped onto the viewer.
+  const dropZone = $('molecule-stage');
+  let dragDepth = 0;
+  const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
+  dropZone.addEventListener('dragenter', event => { if (!hasFiles(event)) return; event.preventDefault(); dragDepth++; $('molecule-drop').hidden = false; });
+  dropZone.addEventListener('dragover', event => { if (!hasFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; });
+  dropZone.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('molecule-drop').hidden = true; });
+  dropZone.addEventListener('drop', event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth = 0; $('molecule-drop').hidden = true;
+    const file = event.dataTransfer.files[0];
+    if (!file) return;
+    const extension = file.name.split('.').pop().toLowerCase();
+    if (extension === 'json') return openScene(file);
+    if (['dump', 'lammpstrj'].includes(extension)) return message('Open trajectories from Analyze → Trajectory, after loading the matching data file.', true);
+    loadFile(file);
   });
 
   $('molecule-smiles-form').addEventListener('submit', async event => {
@@ -1157,18 +1267,60 @@ if (typeof document !== 'undefined') {
     const current = ++loadId;
     clearExample();
     const forceField = $('molecule-force-field').value;
-    const endpoint = $('molecule-smiles-form').dataset.rdkitApi;
+    const flat = $('molecule-smiles-view').value === '2d';
+    const form = $('molecule-smiles-form');
+    const endpoint = flat ? form.dataset.rdkit2d : form.dataset.rdkitApi;
     if (!endpoint) return message('RDKit is not configured. Try loading a MOL or SDF file.', true);
     try {
-      message('Generating an RDKit conformer… The service may take about a minute to wake.');
+      const wait = rdkitReady ? '' : ' The free RDKit service may take about a minute to wake.';
+      message(`${flat ? 'Drawing the 2D structure with RDKit…' : 'Generating an RDKit conformer…'}${wait}`);
       const response = await fetch(endpoint, {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({smiles, force_field: forceField}), signal: AbortSignal.timeout(90000),
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(flat ? {smiles} : {smiles, force_field: forceField}), signal: AbortSignal.timeout(90000),
       });
       const result = await response.json().catch(() => null);
-      if (!response.ok || !result?.sdf) throw new Error(result?.error || 'RDKit is unavailable.');
-      if (current === loadId) show(result.sdf, 'sdf', `RDKit 3D structure (${result.method})`);
+      if (!response.ok || !(flat ? result?.svg : result?.sdf)) throw new Error(result?.error || 'RDKit is unavailable.');
+      setRdkitStatus(true);
+      if (current !== loadId) return;
+      if (flat) show2D(result, smiles);
+      else show(result.sdf, 'sdf', `RDKit 3D structure (${result.method})`);
+      setShare({smiles, ...(flat ? {view: '2d'} : forceField !== 'auto' ? {ff: forceField} : {})});
     } catch (error) { if (current === loadId) message(`RDKit could not load this SMILES: ${error.message}`, true); }
   });
+  function syncSmilesView() {
+    const flat = $('molecule-smiles-view').value === '2d';
+    $('molecule-force-field').disabled = flat;
+    $('molecule-smiles-form').querySelector('button[type="submit"]').textContent = flat ? 'Draw 2D' : 'Load 3D';
+  }
+  $('molecule-smiles-view').addEventListener('change', syncSmilesView);
+
+  // The free RDKit service sleeps when idle; ping it as the page opens so it is awake by the time someone loads a SMILES.
+  function setRdkitStatus(ready, text) {
+    rdkitReady = ready;
+    const note = $('molecule-rdkit-status');
+    note.textContent = text || (ready ? 'RDKit service is ready.' : 'RDKit service is waking up (free server, up to about a minute). You can submit now; it will wait.');
+    note.classList.toggle('ready', ready);
+  }
+  function wakeRdkit() {
+    const health = $('molecule-smiles-form').dataset.rdkitHealth;
+    if (!health || rdkitPing || (rdkitReady && Date.now() - rdkitPingedAt < 600000)) return;
+    rdkitPingedAt = Date.now();
+    const slow = setTimeout(() => { if (!rdkitReady) setRdkitStatus(false); }, 1500);
+    rdkitPing = fetch(health, {cache: 'no-store', signal: AbortSignal.timeout(90000)})
+      .then(response => { if (!response.ok) throw new Error(); setRdkitStatus(true); })
+      .catch(() => setRdkitStatus(false, 'RDKit service did not answer yet. Submitting a SMILES will try again.'))
+      .finally(() => { clearTimeout(slow); rdkitPing = null; });
+  }
+  $('molecule-smiles').addEventListener('focus', wakeRdkit);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeRdkit(); });
+  wakeRdkit();
+
+  $('molecule-share').addEventListener('click', async () => {
+    if (!shareSource) return;
+    try { await navigator.clipboard.writeText(location.href); message('Link copied. Anyone with it opens this structure.'); }
+    catch { message(`Copy this link: ${location.href}`); }
+  });
+
+  $('molecule-hide-h').addEventListener('change', () => { if (hasModel) updateFilter(); });
 
   $('molecule-style').addEventListener('change', () => {
     if (!hasModel) return;
@@ -1285,7 +1437,7 @@ if (typeof document !== 'undefined') {
   $('molecule-save').addEventListener('click', async () => {
     try {
       const requestedWidth = Number($('molecule-export-width').value);
-      const image = await renderPng(requestedWidth);
+      const image = drawing2d ? await render2DPng(requestedWidth) : await renderPng(requestedWidth);
       download(image.uri, 'molecule.png');
       message(`Saved ${image.width} × ${image.height} PNG.${image.width < requestedWidth * 0.98 ? ' Browser size limit reached.' : ''}`);
     } catch { message('High-resolution image export failed. Try 2000 px.', true); }
@@ -1295,6 +1447,15 @@ if (typeof document !== 'undefined') {
     button.disabled = true;
     try {
       message(`Creating ${format}…`);
+      if (drawing2d && format === 'SVG') {
+        downloadBlob(new Blob([drawing2d.svg], {type: 'image/svg+xml'}), 'molecule-2d.svg');
+        return message('Saved the 2D drawing as a vector SVG (lines and text stay editable).');
+      }
+      if (drawing2d) {
+        const image = await render2DPng(Number($('molecule-export-width').value));
+        downloadBlob(await imagePdf(image), 'molecule-2d.pdf');
+        return message(`Saved ${image.width} × ${image.height} PDF of the 2D drawing.`);
+      }
       const image = await renderPng(Number($('molecule-export-width').value));
       const blob = format === 'SVG' ? new Blob([imageSvg(image)], {type: 'image/svg+xml'}) : await imagePdf(image);
       downloadBlob(blob, `molecule.${format.toLowerCase()}`);
@@ -1358,4 +1519,40 @@ if (typeof document !== 'undefined') {
       controls.forEach((control, index) => { control.disabled = disabled[index]; });
     }
   });
+
+  // Keyboard shortcuts, ignored while typing in a field or with a modifier key held.
+  const shortcutHelp = 'Shortcuts: F fit view, Shift+F fullscreen, R rotate, L element labels, H hide hydrogens, 1/2/3 ball and stick / stick / space filling, P save PNG.';
+  document.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    if (event.target.closest?.('input, select, textarea, [contenteditable="true"]')) return;
+    const press = id => { if (!$(id).disabled) $(id).click(); };
+    const styles = {'1': 'ball-stick', '2': 'stick', '3': 'sphere'};
+    const key = event.key;
+    if (key === 'F' && event.shiftKey) press('molecule-fullscreen');
+    else if (key === 'f') press('molecule-reset');
+    else if (key === 'r') press('molecule-spin');
+    else if (key === 'l') press('molecule-labels');
+    else if (key === 'h') { $('molecule-hide-h').click(); }
+    else if (key === 'p') press('molecule-save');
+    else if (styles[key]) { $('molecule-style').value = styles[key]; $('molecule-style').dispatchEvent(new Event('change')); }
+    else if (key === '?') message(shortcutHelp);
+    else return;
+    event.preventDefault();
+  });
+
+  // Shareable links: ?example=caffeine, or ?smiles=CCO with optional ff=uff or view=2d.
+  const params = new URLSearchParams(location.search);
+  const exampleParam = params.get('example');
+  const smilesParam = params.get('smiles');
+  if (exampleParam) {
+    const option = [...exampleSelect.options].find(item => item.value === `${exampleParam}.mol`);
+    if (option) { exampleSelect.value = option.value; exampleSelect.dispatchEvent(new Event('change')); }
+    else message(`No example named “${exampleParam}”.`, true);
+  } else if (smilesParam) {
+    $('molecule-smiles').value = smilesParam.slice(0, 500);
+    if (params.get('view') === '2d') $('molecule-smiles-view').value = '2d';
+    syncSmilesView();
+    if ([...$('molecule-force-field').options].some(option => option.value === params.get('ff'))) $('molecule-force-field').value = params.get('ff');
+    $('molecule-smiles-form').requestSubmit();
+  }
 }

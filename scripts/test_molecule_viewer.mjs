@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth} from '../assets/molecule-viewer.mjs';
 import {moleculeGeometry, lightDirection} from '../assets/molecule-scene.mjs';
 import {GIFEncoder, quantize, applyPalette} from '../assets/gifenc.mjs';
-import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump, indexDump, readDumpFrame} from '../assets/molecule-analysis.mjs';
+import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump, indexDump, readDumpFrame, structureFacts, hillFormula, formulaCounts, formulaMass} from '../assets/molecule-analysis.mjs';
 
 const data = `LAMMPS data file
 
@@ -158,4 +158,14 @@ for (const file of exampleFiles) {
   assert.equal(lines[4 + atoms + bonds].startsWith('M  ') || lines[4 + atoms + bonds] === '', true, file);
 }
 
+// Formula, mass and molecule counts.
+const water = [{elem: 'O', bonds: [1, 2]}, {elem: 'H', bonds: [0]}, {elem: 'H', bonds: [0]}];
+assert.deepEqual(structureFacts(water), {formula: 'H2O', mass: 1.008 * 2 + 15.999, atoms: 3, heavyAtoms: 1, bonds: 2, molecules: 1});
+assert.equal(structureFacts([...water, {elem: 'Na', bonds: []}]).molecules, 2);
+assert.equal(structureFacts([{elem: 'CL', bonds: []}]).formula, 'Cl');
+assert.equal(structureFacts([{elem: 'X', bonds: []}]).mass, null);
+assert.equal(hillFormula(formulaCounts('O2C13H18')), 'C13H18O2');
+assert.equal(hillFormula(formulaCounts('ClNa')), 'ClNa');
+assert.equal(formulaMass(formulaCounts('C13H18O2')).toFixed(2), '206.28');
+assert.equal(hillFormula(formulaCounts('C2H3O2-')), 'C2H3O2');
 console.log('Molecule parser, style, export, and example checks passed');

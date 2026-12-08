@@ -58,14 +58,19 @@
               <section data-tool-panel="load" aria-label="Open structures">
               <label for="molecule-file">Structure file</label>
               <input id="molecule-file" type="file" accept=".data,.mol,.sdf,.pdb,.xyz">
-              <small>Supports LAMMPS <code>.data</code> (full, molecular, atomic, or charge atom style), MOL/SDF, PDB, and XYZ. Local files stay in your browser.</small>
+              <small>Supports LAMMPS <code>.data</code> (full, molecular, atomic, or charge atom style), MOL/SDF, PDB, and XYZ. You can also drop a file onto the viewer. Local files stay in your browser.</small>
 
-              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d">
+              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-2d="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-2d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
                 <label for="molecule-smiles">SMILES</label>
                 <div class="molecule-input-row">
                   <input id="molecule-smiles" type="text" placeholder="CCO" maxlength="500" autocomplete="off" spellcheck="false">
                   <button type="submit">Load 3D</button>
                 </div>
+                <label for="molecule-smiles-view">Drawing</label>
+                <select id="molecule-smiles-view">
+                  <option value="3d">3D structure (default)</option>
+                  <option value="2d">2D structure drawing</option>
+                </select>
                 <label for="molecule-force-field">3D generation / force field</label>
                 <select id="molecule-force-field" aria-describedby="molecule-force-field-note">
                   <option value="auto">Automatic — MMFF94 or UFF (default)</option>
@@ -74,7 +79,8 @@
                   <option value="uff">RDKit — UFF</option>
                   <option value="none">RDKit — no optimization</option>
                 </select>
-                <small id="molecule-force-field-note">RDKit generates the 3D coordinates. Automatic uses MMFF94, UFF, or no optimization depending on the molecule. The free service may take about a minute to wake.</small>
+                <small id="molecule-force-field-note">RDKit generates the 3D coordinates or the 2D drawing. Automatic uses MMFF94, UFF, or no optimization depending on the molecule.</small>
+                <small id="molecule-rdkit-status" aria-live="polite">Checking the RDKit service…</small>
               </form>
 
               <div class="molecule-examples">
@@ -126,8 +132,17 @@
                 <label class="molecule-file-button">Open scene <input id="molecule-scene-open" type="file" accept=".json,application/json"></label>
                 <small>Scene files keep the structure and visual settings on your device.</small>
               </div>
+              <div class="molecule-scene-actions">
+                <button id="molecule-share" type="button" disabled>Copy link</button>
+                <small id="molecule-share-note">Examples and SMILES structures get a link you can share. Local files stay on your device, so they have no link.</small>
+              </div>
               </section>
               <section data-tool-panel="analyze" aria-label="Analyze structure" hidden>
+                <fieldset class="molecule-appearance">
+                  <legend>Structure</legend>
+                  <dl id="molecule-facts" class="molecule-facts"><dt>Formula</dt><dd>—</dd></dl>
+                  <small>Formula and mass count every atom in the file, including hidden ones. Masses use standard atomic weights.</small>
+                </fieldset>
                 <fieldset class="molecule-appearance">
                   <legend>Measure</legend>
                   <label for="molecule-measure">Measurement</label>
@@ -240,9 +255,9 @@
                   <option value="900">Black</option>
                 </select>
                 <small>Fonts without a weight use the closest one; System UI has every weight.</small>
-                <label for="molecule-label-outline">Text outline <output id="molecule-label-outline-value">0 px</output></label>
-                <input id="molecule-label-outline" type="range" min="0" max="6" step="0.5" value="0">
-                <label class="molecule-inline-color" for="molecule-label-outline-color">Outline color <input id="molecule-label-outline-color" type="color" value="#000000"></label>
+                <label for="molecule-label-outline">Text outline <output id="molecule-label-outline-value">2 px</output></label>
+                <input id="molecule-label-outline" type="range" min="0" max="6" step="0.5" value="2">
+                <label class="molecule-inline-color" for="molecule-label-outline-color">Outline color <input id="molecule-label-outline-color" type="color" value="#ffffff"></label>
                 <label for="molecule-label-color-mode">Text color</label>
                 <select id="molecule-label-color-mode">
                   <option value="solid">One color for all labels</option>
@@ -251,11 +266,11 @@
                 </select>
                 <div id="molecule-label-element-colors" hidden></div>
                 <div class="molecule-label-colors">
-                  <label id="molecule-label-text-color-row" for="molecule-label-text-color">Text <input id="molecule-label-text-color" type="color" value="#ffffff"></label>
+                  <label id="molecule-label-text-color-row" for="molecule-label-text-color">Text <input id="molecule-label-text-color" type="color" value="#1a1a1a"></label>
                   <label for="molecule-label-bg-color">Background <input id="molecule-label-bg-color" type="color" value="#17324d"></label>
                 </div>
-                <label for="molecule-label-opacity">Background opacity <output id="molecule-label-opacity-value">90%</output></label>
-                <input id="molecule-label-opacity" type="range" min="0" max="1" step="0.05" value="0.9">
+                <label for="molecule-label-opacity">Background opacity <output id="molecule-label-opacity-value">0%</output></label>
+                <input id="molecule-label-opacity" type="range" min="0" max="1" step="0.05" value="0">
                 <small>Turn on “Show element labels” beside the viewer. These settings also style the selected atom label.</small>
               </fieldset>
               </details>
@@ -372,6 +387,8 @@
             <div class="molecule-view">
               <div id="molecule-stage" class="molecule-stage">
                 <div id="molecule-canvas" role="img" aria-label="Interactive three-dimensional molecular structure"></div>
+                <img id="molecule-2d" class="molecule-2d" alt="" hidden>
+                <div id="molecule-drop" class="molecule-drop" hidden>Drop a structure file to open it</div>
                 <button id="molecule-fullscreen" type="button" aria-pressed="false">Fullscreen</button>
               </div>
               <div class="molecule-view-options">
@@ -388,6 +405,7 @@
                 <label for="molecule-spin-speed">Speed <output id="molecule-spin-speed-value">1.00×</output></label>
                 <input id="molecule-spin-speed" type="range" min="0.25" max="3" step="0.25" value="1" aria-label="Live rotation speed">
                 <button id="molecule-labels" type="button" aria-pressed="false" disabled>Show element labels</button>
+                <label class="molecule-check" for="molecule-hide-h"><input id="molecule-hide-h" type="checkbox"> Hide hydrogens</label>
               </div>
               <small id="molecule-label-note" class="molecule-export-note" hidden>Large structures show up to 120 representative labels. Click any atom to identify it.</small>
               <div class="molecule-export" aria-label="Image export">
@@ -402,7 +420,7 @@
                 <button id="molecule-save-svg" type="button" disabled>Save SVG</button>
                 <button id="molecule-save-pdf" type="button" disabled>Save PDF</button>
               </div>
-              <small class="molecule-export-note">SVG and PDF embed the shaded PNG; atoms and bonds are not individually editable. Your browser may limit large image sizes.</small>
+              <small class="molecule-export-note">For 3D views, SVG and PDF embed the shaded PNG; atoms and bonds are not individually editable. 2D drawings save as true vector SVG. Your browser may limit large image sizes.</small>
               <fieldset class="molecule-animation">
                 <legend>Rotation animation</legend>
                 <label for="molecule-animation-from">From <input id="molecule-animation-from" type="number" min="-720" max="720" step="1" value="0">°</label>
@@ -419,12 +437,13 @@
               </div>
             </div>
           </div>
+          <p class="molecule-help">Keyboard shortcuts: <kbd>F</kbd> fit view, <kbd>Shift</kbd>+<kbd>F</kbd> fullscreen, <kbd>R</kbd> rotate, <kbd>L</kbd> element labels, <kbd>H</kbd> hide hydrogens, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> ball and stick, stick, space filling, <kbd>P</kbd> save PNG, <kbd>?</kbd> list shortcuts.</p>
           <p class="molecule-help">Drag to rotate, scroll or pinch to zoom, and right drag to pan. LAMMPS files need a Masses section or element comments for element colors. Orthogonal and triclinic LAMMPS boxes are supported.</p>
           <p class="molecule-help">I built this molecular viewer with help from Codex (GPT-6-Sol). It is currently in beta. <a href="https://github.com/sahmed73/molecule-viewer">Source code on GitHub</a>.</p>
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=7"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=8"></script>
       </div>
     </main>
 

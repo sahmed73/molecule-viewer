@@ -106,3 +106,17 @@
 .molecule-disclosure summary { cursor: pointer; font-size: .85rem; font-weight: 600; }
 .molecule-disclosure[hidden] { display: none; }
 .molecule-disclosure .molecule-appearance { margin-top: 8px; }
+
+.molecule-2d { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 16px; background: white; border: 1px solid var(--rule); border-radius: 4px; z-index: 1; }
+.molecule-2d[hidden] { display: none; }
+.molecule-stage.is-2d #molecule-canvas { visibility: hidden; }
+.molecule-stage:fullscreen .molecule-2d { border: 0; border-radius: 0; }
+.molecule-drop { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--link); border-radius: 4px; background: #eef3f7e6; color: var(--link); font-weight: 600; pointer-events: none; }
+.molecule-drop[hidden] { display: none; }
+.molecule-check { display: inline-flex !important; align-items: center; gap: 5px; font-size: .82rem; font-weight: 400 !important; cursor: pointer; }
+.molecule-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 4px 0 8px; font-size: .85rem; }
+.molecule-facts dt { color: var(--muted); }
+.molecule-facts dd { margin: 0; overflow-wrap: anywhere; }
+#molecule-rdkit-status { margin-top: 4px; }
+#molecule-rdkit-status.ready { color: #2e6b34; }
+.molecule-help kbd { font: inherit; font-size: .78rem; padding: 0 4px; border: 1px solid var(--rule); border-radius: 3px; background: var(--code-bg, #f5f5f2); }

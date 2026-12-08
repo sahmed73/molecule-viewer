@@ -126,3 +126,63 @@ export function parseDump(text) {
   if (!frames.length) throw new Error('No frames found in dump.');
   return frames;
 }
+
+// Standard atomic weights (IUPAC, abridged), in g/mol.
+export const atomicMass = {
+  H: 1.008, He: 4.0026, Li: 6.94, Be: 9.0122, B: 10.81, C: 12.011, N: 14.007, O: 15.999, F: 18.998, Ne: 20.180,
+  Na: 22.990, Mg: 24.305, Al: 26.982, Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, Ar: 39.948, K: 39.098, Ca: 40.078,
+  Sc: 44.956, Ti: 47.867, V: 50.942, Cr: 51.996, Mn: 54.938, Fe: 55.845, Co: 58.933, Ni: 58.693, Cu: 63.546, Zn: 65.38,
+  Ga: 69.723, Ge: 72.630, As: 74.922, Se: 78.971, Br: 79.904, Kr: 83.798, Rb: 85.468, Sr: 87.62, Y: 88.906, Zr: 91.224,
+  Nb: 92.906, Mo: 95.95, Tc: 98, Ru: 101.07, Rh: 102.91, Pd: 106.42, Ag: 107.87, Cd: 112.41, In: 114.82, Sn: 118.71,
+  Sb: 121.76, Te: 127.60, I: 126.90, Xe: 131.29, Cs: 132.91, Ba: 137.33, La: 138.91, Ce: 140.12, Pr: 140.91, Nd: 144.24,
+  Sm: 150.36, Eu: 151.96, Gd: 157.25, Tb: 158.93, Dy: 162.50, Ho: 164.93, Er: 167.26, Tm: 168.93, Yb: 173.05, Lu: 174.97,
+  Hf: 178.49, Ta: 180.95, W: 183.84, Re: 186.21, Os: 190.23, Ir: 192.22, Pt: 195.08, Au: 196.97, Hg: 200.59, Tl: 204.38,
+  Pb: 207.2, Bi: 208.98, U: 238.03,
+};
+
+export const elementSymbol = elem => String(elem || '').charAt(0).toUpperCase() + String(elem || '').slice(1).toLowerCase();
+
+// Hill order: C, then H, then the rest alphabetically; without carbon, all alphabetically.
+export function hillFormula(counts) {
+  const symbols = Object.keys(counts).filter(symbol => counts[symbol] > 0);
+  const hasCarbon = symbols.includes('C');
+  symbols.sort((a, b) => {
+    if (hasCarbon) for (const first of ['C', 'H']) { if (a === first) return -1; if (b === first) return 1; }
+    return a.localeCompare(b);
+  });
+  return symbols.map(symbol => symbol + (counts[symbol] === 1 ? '' : counts[symbol])).join('');
+}
+
+// Counts from a formula such as "C13H18O2" or "C2H3O2-"; charge signs are ignored.
+export function formulaCounts(formula) {
+  const counts = {};
+  for (const [, symbol, count] of String(formula).replace(/[+-]\d*$/, '').matchAll(/([A-Z][a-z]?)(\d*)/g)) counts[symbol] = (counts[symbol] || 0) + (count ? Number(count) : 1);
+  return counts;
+}
+
+// Mass in g/mol, or null when any element has no tabulated weight (for example X).
+export function formulaMass(counts) {
+  let mass = 0;
+  for (const [symbol, count] of Object.entries(counts)) {
+    if (!(symbol in atomicMass)) return null;
+    mass += atomicMass[symbol] * count;
+  }
+  return mass;
+}
+
+// Formula, mass, and counts for a list of atoms with elem and bonds (indices into the list).
+export function structureFacts(atoms) {
+  const counts = {};
+  let bonds = 0;
+  for (const atom of atoms) {
+    const symbol = elementSymbol(atom.elem);
+    counts[symbol] = (counts[symbol] || 0) + 1;
+    bonds += atom.bonds?.length || 0;
+  }
+  // Connected components count the molecules, whatever the file format.
+  const parent = atoms.map((_, index) => index);
+  const root = index => { while (parent[index] !== index) index = parent[index] = parent[parent[index]]; return index; };
+  atoms.forEach((atom, index) => { for (const other of atom.bonds || []) if (other >= 0 && other < atoms.length) parent[root(index)] = root(other); });
+  const molecules = new Set(atoms.map((_, index) => root(index))).size;
+  return {formula: hillFormula(counts), mass: formulaMass(counts), atoms: atoms.length, heavyAtoms: atoms.length - (counts.H || 0), bonds: bonds / 2, molecules};
+}
