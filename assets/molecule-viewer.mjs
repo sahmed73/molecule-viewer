@@ -9,6 +9,14 @@ export const videoFrameRates = [24, 30, 60];
 export const gifMaxWidth = 1920;
 const gifFrameRate = 12;
 
+export async function pubchem3D(smiles) {
+  const response = await fetch('https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?record_type=3d', {
+    method: 'POST', body: new URLSearchParams({smiles}), signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error(`PubChem did not provide a 3D conformer (HTTP ${response.status}).`);
+  return response.text();
+}
+
 const massElements = [
   [1.008, 'H'], [12.011, 'C'], [14.007, 'N'], [15.999, 'O'],
   [18.998, 'F'], [30.974, 'P'], [32.06, 'S'], [35.45, 'Cl'],
@@ -1156,32 +1164,42 @@ if (typeof document !== 'undefined') {
     } catch (error) { if (current === loadId) message(error.message, true); }
   });
 
+  let lastWarmup = 0;
+  $('molecule-smiles').addEventListener('focus', () => {
+    const endpoint = $('molecule-smiles-form').dataset.rdkitApi;
+    if (!endpoint || Date.now() - lastWarmup < 60000) return;
+    lastWarmup = Date.now();
+    fetch(new URL('/health', endpoint), {signal: AbortSignal.timeout(90000)}).catch(() => {});
+  });
+
   $('molecule-smiles-form').addEventListener('submit', async event => {
     event.preventDefault();
     const smiles = $('molecule-smiles').value.trim();
     if (!smiles || smiles.length > 500) return message('Enter a SMILES string of 1–500 characters.', true);
     const current = ++loadId;
     clearExample();
-    try {
-      message('Requesting 3D coordinates from PubChem…');
-      const response = await fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/SDF?record_type=3d`, {signal: AbortSignal.timeout(20000)});
-      if (!response.ok) throw new Error('PubChem did not return a 3D conformer.');
-      const text = await response.text();
-      if (current === loadId) show(text, 'sdf', 'PubChem 3D structure');
-    } catch (pubchemError) {
-      if (current !== loadId) return;
-      const endpoint = $('molecule-smiles-form').dataset.rdkitApi;
-      if (!endpoint) return message(`PubChem could not provide a 3D structure: ${pubchemError.message} Try loading a MOL or SDF file.`, true);
+    const forceField = $('molecule-force-field').value;
+    if (forceField === 'auto') {
       try {
-        message('PubChem unavailable; generating an RDKit conformer… The service may take about a minute to wake.');
-        const response = await fetch(endpoint, {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({smiles}), signal: AbortSignal.timeout(90000),
-        });
-        const result = await response.json().catch(() => null);
-        if (!response.ok || !result?.sdf) throw new Error(result?.error || 'RDKit is unavailable.');
-        if (current === loadId) show(result.sdf, 'sdf', `RDKit 3D structure (${result.method})`);
-      } catch (error) { if (current === loadId) message(`PubChem and RDKit could not load this SMILES: ${error.message}`, true); }
+        message('Requesting a precomputed 3D structure from PubChem…');
+        const text = await pubchem3D(smiles);
+        if (current === loadId) show(text, 'sdf', 'PubChem precomputed 3D structure');
+        return;
+      } catch {
+        if (current !== loadId) return;
+      }
     }
+    const endpoint = $('molecule-smiles-form').dataset.rdkitApi;
+    if (!endpoint) return message('RDKit is not configured. Try loading a MOL or SDF file.', true);
+    try {
+      message(`${forceField === 'auto' ? 'PubChem could not provide a 3D structure. ' : ''}Generating an RDKit conformer… The service may take about a minute to wake.`);
+      const response = await fetch(endpoint, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({smiles, force_field: forceField}), signal: AbortSignal.timeout(90000),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.sdf) throw new Error(result?.error || 'RDKit is unavailable.');
+      if (current === loadId) show(result.sdf, 'sdf', `RDKit 3D structure (${result.method})`);
+    } catch (error) { if (current === loadId) message(`RDKit could not load this SMILES: ${error.message}`, true); }
   });
 
   $('molecule-style').addEventListener('change', () => {

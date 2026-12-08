@@ -25,6 +25,7 @@
   .molecule-view-options { flex: 1; min-height: 0; }
 }
 .molecule-inputs form { margin-top: 24px; }
+.molecule-inputs form select { width: 100%; margin: 5px 0 8px; }
 .molecule-inputs label, .molecule-controls label { display: block; font-weight: 600; }
 .molecule-inputs input[type="file"] { max-width: 100%; font: inherit; font-size: .85rem; }
 .molecule-inputs small { display: block; color: var(--muted); font-size: .78rem; line-height: 1.45; }

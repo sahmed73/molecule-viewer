@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth} from '../assets/molecule-viewer.mjs';
+import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth, pubchem3D} from '../assets/molecule-viewer.mjs';
 import {moleculeGeometry, lightDirection} from '../assets/molecule-scene.mjs';
 import {GIFEncoder, quantize, applyPalette} from '../assets/gifenc.mjs';
 import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump, indexDump, readDumpFrame} from '../assets/molecule-analysis.mjs';
+
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  assert.equal(url, 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?record_type=3d');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.body.get('smiles'), 'C/C=C/C');
+  return {ok: true, text: async () => 'SDF'};
+};
+assert.equal(await pubchem3D('C/C=C/C'), 'SDF');
+globalThis.fetch = async () => ({ok: false, status: 404});
+await assert.rejects(() => pubchem3D('unknown'), /HTTP 404/);
+globalThis.fetch = originalFetch;
 
 const data = `LAMMPS data file
 
