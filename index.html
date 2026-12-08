@@ -19,6 +19,8 @@
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
     <link rel="stylesheet" href="assets/molecule-viewer.css?v=6">
+    <link rel="preconnect" href="https://sahmed73-molecule-rdkit.onrender.com" crossorigin>
+    <script>fetch('https://sahmed73-molecule-rdkit.onrender.com/health', {signal: AbortSignal.timeout(90000)}).catch(() => {});</script>
     <script type="module" src="assets/site-chrome.mjs"></script>
   </head>
 
@@ -66,13 +68,13 @@
                 </div>
                 <label for="molecule-force-field">3D generation / force field</label>
                 <select id="molecule-force-field" aria-describedby="molecule-force-field-note">
-                  <option value="auto">Automatic — PubChem first (default)</option>
+                  <option value="auto">Automatic — MMFF94 or UFF (default)</option>
                   <option value="mmff94">RDKit — MMFF94</option>
                   <option value="mmff94s">RDKit — MMFF94s</option>
                   <option value="uff">RDKit — UFF</option>
                   <option value="none">RDKit — no optimization</option>
                 </select>
-                <small id="molecule-force-field-note">Automatic uses a precomputed PubChem structure when available, otherwise RDKit with MMFF94 or UFF if supported. RDKit generates coordinates even without force-field optimization. Its free service may take about a minute to wake.</small>
+                <small id="molecule-force-field-note">RDKit generates the 3D coordinates. Automatic uses MMFF94, UFF, or no optimization depending on the molecule. The free service may take about a minute to wake.</small>
               </form>
 
               <div class="molecule-examples">
@@ -422,7 +424,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=6"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=7"></script>
       </div>
     </main>
 
