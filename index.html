@@ -60,7 +60,7 @@
               <input id="molecule-file" type="file" accept=".data,.mol,.sdf,.pdb,.xyz">
               <small>Supports LAMMPS <code>.data</code> (full, molecular, atomic, or charge atom style), MOL/SDF, PDB, and XYZ. You can also drop a file onto the viewer. Local files stay in your browser.</small>
 
-              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-2d="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-2d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
+              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-drawing="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-2d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
                 <label for="molecule-smiles">SMILES</label>
                 <div class="molecule-input-row">
                   <input id="molecule-smiles" type="text" placeholder="CCO" maxlength="500" autocomplete="off" spellcheck="false">
@@ -443,7 +443,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=8"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=9"></script>
       </div>
     </main>
 

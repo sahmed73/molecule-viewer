@@ -1269,7 +1269,7 @@ if (typeof document !== 'undefined') {
     const forceField = $('molecule-force-field').value;
     const flat = $('molecule-smiles-view').value === '2d';
     const form = $('molecule-smiles-form');
-    const endpoint = flat ? form.dataset.rdkit2d : form.dataset.rdkitApi;
+    const endpoint = flat ? form.dataset.rdkitDrawing : form.dataset.rdkitApi;
     if (!endpoint) return message('RDKit is not configured. Try loading a MOL or SDF file.', true);
     try {
       const wait = rdkitReady ? '' : ' The free RDKit service may take about a minute to wake.';
