@@ -24,6 +24,7 @@ from pathlib import Path
 
 from rdkit import Chem
 from rdkit.Chem import AllChem
+from rdkit.Chem import rdMolDescriptors
 
 OUT = Path(__file__).resolve().parent.parent / "assets" / "examples"
 SEED = 61453
@@ -55,6 +56,12 @@ EVERYDAY = [
 ]
 
 ZDDP_SMILES = "[Zn]12(SP(=S->1)(O[C@H](C)CCCC)O[C@H](C)CCCC)SP(=S->2)(O[C@H](C)CCCC)O[C@H](C)CCCC"
+ISOPROPYL_ZDDP_SMILES = "CC(C)OP1(OC(C)C)=[S]->[Zn+2]2(<-[S]=P(OC(C)C)(OC(C)C)[S-]->2)<-[S-]1"
+CUSTOM = [
+    ("adpa-di-c9", "ADPA: selected di-C9 stereoisomer", "CC[C@@H](C)C[C@@](C)(CC)c1ccc(Nc2ccc([C@@](C)(CC)C[C@@H](C)CC)cc2)cc1", "C30H47N"),
+    ("n-hexadecane", "n-Hexadecane", "CCCCCCCCCCCCCCCC", "C16H34"),
+    ("n-octylamine", "n-Octylamine", "CCCCCCCCN", "C8H19N"),
+]
 
 
 def lowest_energy(mol, optimize, conformers=20):
@@ -99,6 +106,41 @@ def everyday(stem, title, cid, smiles, inchikey):
     expected = inchikey or Chem.MolToInchiKey(Chem.MolFromSmiles(smiles))
     assert Chem.MolToInchiKey(check) == expected, f"{stem}: stereochemistry changed"
     write(stem, f"{title}. PubChem CID {cid}; 3D from RDKit ETKDG + MMFF94", mol)
+
+
+def custom(stem, title, smiles, formula):
+    source = Chem.MolFromSmiles(smiles)
+    assert source is not None and rdMolDescriptors.CalcMolFormula(source) == formula
+    mol = lowest_energy(Chem.AddHs(source), lambda m: AllChem.MMFFOptimizeMoleculeConfs(m, maxIters=5000))
+    check = Chem.Mol(mol)
+    Chem.AssignStereochemistryFrom3D(check)
+    assert Chem.MolToSmiles(Chem.RemoveHs(check)) == Chem.MolToSmiles(source), f"{stem}: stereochemistry changed"
+    write(stem, f"{title}; RDKit ETKDG + MMFF94", mol)
+
+
+def zddp_diisopropyl():
+    source = Chem.MolFromSmiles(ISOPROPYL_ZDDP_SMILES)
+    assert source is not None and rdMolDescriptors.CalcMolFormula(source) == "C12H28O4P2S4Zn"
+    mol = Chem.RWMol(Chem.AddHs(source))
+    for bond in mol.GetBonds():
+        if bond.GetBondType() == Chem.BondType.DATIVE:
+            bond.SetBondType(Chem.BondType.SINGLE)
+    for atom in mol.GetAtoms():
+        atom.SetNoImplicit(True)
+    mol = mol.GetMol()
+    mol.UpdatePropertyCache(strict=False)
+    Chem.SanitizeMol(mol, Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES ^ Chem.SanitizeFlags.SANITIZE_CLEANUP_ORGANOMETALLICS)
+    zinc = next(atom for atom in mol.GetAtoms() if atom.GetSymbol() == "Zn")
+    zinc.SetHybridization(Chem.HybridizationType.SP3)
+    assert AllChem.UFFHasAllMoleculeParams(mol)
+    mol = lowest_energy(mol, lambda m: AllChem.UFFOptimizeMoleculeConfs(m, maxIters=5000), conformers=40)
+    assert rdMolDescriptors.CalcMolFormula(mol) == "C12H28O4P2S4Zn" and Chem.GetFormalCharge(mol) == 0
+    conf = mol.GetConformer()
+    assert len(zinc.GetNeighbors()) == 4
+    for neighbor in zinc.GetNeighbors():
+        distance = (conf.GetAtomPosition(zinc.GetIdx()) - conf.GetAtomPosition(neighbor.GetIdx())).Length()
+        assert 1.9 < distance < 2.6, f"Zn-S distance {distance:.2f}"
+    write("zddp-diisopropyl", "ZDDP: zinc bis(O,O-diisopropyl dithiophosphate); RDKit ETKDG + UFF, approximate Zn-S geometry", mol, kekulize=False)
 
 
 def zddp_sec_hexyl():
@@ -158,4 +200,7 @@ if __name__ == "__main__":
     for example in EVERYDAY:
         everyday(*example)
     zddp_sec_hexyl()
+    for example in CUSTOM:
+        custom(*example)
+    zddp_diisopropyl()
     fullerene()

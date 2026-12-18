@@ -73,10 +73,11 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
   Scene files larger than 25 MB cannot be restored.
 - The Examples dropdown lists the MOL files in `assets/examples/`; each `<option>` in
   `index.html` names its file. Lubricant examples: PAO, ZDDP (dibutyl, with an
-  illustrative Zn–S arrangement), ZDDP (sec-hexyl), and ADPA. Well-known molecules
+  illustrative Zn–S arrangement), ZDDP (sec-hexyl and diisopropyl), ADPA
+  (dioctyl and a selected di-C9 stereoisomer), n-hexadecane, and n-octylamine. Well-known molecules
   (water, caffeine, aspirin, glucose, ATP, cholesterol, C60, and more) use PubChem
   SMILES with RDKit 3D coordinates. `scripts/make_examples.py` rebuilds every example
-  except PAO, ZDDP (dibutyl), and ADPA, and checks each one's stereochemistry against
+  except PAO, ZDDP (dibutyl), and ADPA (dioctyl), and checks everyday molecules against
   its PubChem InChIKey (needs `pip install rdkit`).
 - The Drawing style menu (3D, 2D drawing, or cartoon) applies to examples, SMILES, and
   files, and changing it redraws what is loaded. Controls marked with `data-modes` in
