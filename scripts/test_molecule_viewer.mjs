@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
+import {bondList, splitHydrogens, projectionLayout, completeLayout, cartoonSvg, preferProjection, hydrogenDirections, ballScale, layoutMolblock} from '../assets/molecule-cartoon.mjs';
 import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth} from '../assets/molecule-viewer.mjs';
 import {moleculeGeometry, lightDirection} from '../assets/molecule-scene.mjs';
 import {GIFEncoder, quantize, applyPalette} from '../assets/gifenc.mjs';
@@ -168,4 +169,44 @@ assert.equal(hillFormula(formulaCounts('O2C13H18')), 'C13H18O2');
 assert.equal(hillFormula(formulaCounts('ClNa')), 'ClNa');
 assert.equal(formulaMass(formulaCounts('C13H18O2')).toFixed(2), '206.28');
 assert.equal(hillFormula(formulaCounts('C2H3O2-')), 'C2H3O2');
-console.log('Molecule parser, style, export, and example checks passed');
+
+// Cartoon ball-and-stick: connectivity is copied exactly, hydrogens sit outside chains, and cages use the projection.
+function molAtoms(text) {
+  const lines = text.split('\n');
+  const n = Number(lines[3].slice(0, 3)), m = Number(lines[3].slice(3, 6));
+  const atoms = lines.slice(4, 4 + n).map(line => ({elem: line.slice(31, 34).trim(), x: Number(line.slice(0, 10)), y: Number(line.slice(10, 20)), z: Number(line.slice(20, 30)), bonds: [], bondOrder: []}));
+  for (const line of lines.slice(4 + n, 4 + n + m)) {
+    const a = Number(line.slice(0, 3)) - 1, b = Number(line.slice(3, 6)) - 1, order = Number(line.slice(6, 9));
+    atoms[a].bonds.push(b); atoms[a].bondOrder.push(order); atoms[b].bonds.push(a); atoms[b].bondOrder.push(order);
+  }
+  return atoms;
+}
+for (const file of readdirSync(new URL('../assets/examples/', import.meta.url)).filter(name => name.endsWith('.mol'))) {
+  const atoms = molAtoms(readFileSync(new URL(`../assets/examples/${file}`, import.meta.url), 'utf8'));
+  const bonds = bondList(atoms);
+  const projected = projectionLayout(atoms, bonds);
+  const {core} = splitHydrogens(atoms, bonds);
+  const layout = completeLayout(atoms, bonds, core.map(i => projected.points[i]));
+  const {svg, atoms: drawnAtoms, bonds: drawnBonds} = cartoonSvg(atoms, bonds, layout, {color: () => '#808080'});
+  const pairs = [...svg.matchAll(/data-bond="(\d+)-(\d+)"/g)].map(match => `${match[1]}-${match[2]}`).sort();
+  assert.deepEqual(pairs, bonds.map(([i, j]) => `${i}-${j}`).sort(), file);
+  assert.equal(drawnAtoms, atoms.length, file);
+  assert.equal(drawnBonds, bonds.length, file);
+  assert.equal([...svg.matchAll(/data-atom=/g)].length, atoms.length, file);
+  const noHydrogen = cartoonSvg(atoms, bonds, layout, {visible: atom => atom.elem !== 'H'});
+  assert.equal(noHydrogen.atoms, atoms.filter(atom => atom.elem !== 'H').length, file);
+}
+const fullerene = molAtoms(readFileSync(new URL('../assets/examples/buckminsterfullerene.mol', import.meta.url), 'utf8'));
+assert.equal(preferProjection(fullerene, bondList(fullerene)), true);
+const cholesterol = molAtoms(readFileSync(new URL('../assets/examples/cholesterol.mol', import.meta.url), 'utf8'));
+assert.equal(preferProjection(cholesterol, bondList(cholesterol)), false);
+const chain = hydrogenDirections([Math.PI * 7 / 6, -Math.PI / 6], 2, 4, true);
+assert.ok(chain.every(({angle}) => Math.sin(angle) > 0), 'CH2 hydrogens stay outside a zigzag chain');
+assert.deepEqual(chain.map(({z}) => Math.sign(z)).sort(), [-1, 1]);
+assert.equal(hydrogenDirections([0], 3, 4, true).length, 3);
+assert.ok(ballScale('H') < ballScale('C') && ballScale('C') < ballScale('Zn'));
+assert.equal(layoutMolblock([{elem: 'C'}, {elem: 'Q'}], [[0, 1, 2]], [0, 1], element => element !== 'Q').split('\n')[5].slice(31, 34).trim(), 'C');
+const flatSvg = cartoonSvg([{elem: 'C'}, {elem: 'O'}], [[0, 1, 2]], {points: [[0, 0], [1, 0]], z: [0, 0]}, {width: 800, background: '#ffffff'}).svg;
+assert.match(flatSvg, /width="800"/);
+assert.equal([...flatSvg.matchAll(/<rect x="0"/g)].length >= 2, true, 'a double bond draws two rods');
+console.log('Molecule parser, style, export, example, and cartoon checks passed');

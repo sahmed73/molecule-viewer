@@ -42,7 +42,8 @@ node scripts/test_molecule_viewer.mjs
 ```
 
 The checks cover the LAMMPS parser, styles, export sizes, video bitrates, Studio
-geometry, GIF encoding, and that every example in the dropdown has a valid MOL file.
+geometry, GIF encoding, that every example in the dropdown has a valid MOL file, and
+that the cartoon drawing of every example has exactly the file's atoms and bonds.
 
 ## How it works
 
@@ -77,9 +78,21 @@ geometry, GIF encoding, and that every example in the dropdown has a valid MOL f
   SMILES with RDKit 3D coordinates. `scripts/make_examples.py` rebuilds every example
   except PAO, ZDDP (dibutyl), and ADPA, and checks each one's stereochemistry against
   its PubChem InChIKey (needs `pip install rdkit`).
-- SMILES requests a 3D structure from PubChem, then falls back to an RDKit service on
-  Render. That service's code and `render.yaml` live in the website repository
-  (`rdkit-api/`), and its URL is set in `data-rdkit-api` in `index.html`.
+- SMILES goes to an RDKit service on Render for a 3D structure (ETKDGv3, then MMFF94 or
+  UFF, chosen automatically) or a 2D drawing. That service's code and `render.yaml`
+  live in the website repository (`rdkit-api/`), and its URLs are set in
+  `data-rdkit-api` and `data-rdkit-drawing` in `index.html`.
+- The cartoon ball-and-stick style (`assets/molecule-cartoon.mjs`) redraws the loaded
+  structure as shaded balls and rods in SVG. The atoms and bonds are the structure's
+  own; only the positions change. Heavy atoms get a clean 2D layout from
+  [RDKit.js](https://www.npmjs.com/package/@rdkit/rdkit) 2026.9.3 (WebAssembly, from
+  jsDelivr, loaded on first use), which tries CoordGen and RDKit's own depictor and
+  keeps the less crowded result. Hydrogens are then placed in the open space around
+  their atom, CH2 pairs splayed in front of and behind the page, and overlaps are
+  relaxed with ring atoms held still. Cages, bridged ring systems whose flat layout
+  would cross bonds, and structures with more than 999 non-hydrogen atoms use a
+  depth-sorted projection of the current 3D view instead. A cartoon SMILES is drawn
+  in the browser if the RDKit service does not answer.
 - [3Dmol.js](https://3dmol.csb.pitt.edu/) 2.0.4 (from cdnjs) draws the standard view
   and handles loading, picking, and rotation.
 - The optional Studio renderer (`assets/molecule-studio.mjs`) redraws the same view
@@ -102,7 +115,7 @@ below keep their own licenses.
 
 - `assets/mp4-muxer.mjs`: mp4-muxer 5.2.2, MIT license (`assets/mp4-muxer.LICENSE.md`).
 - `assets/gifenc.mjs`: gifenc, MIT license (`assets/gifenc.LICENSE.md`).
-- 3Dmol.js and three.js load from public CDNs at pinned versions.
+- 3Dmol.js, three.js, and RDKit.js (BSD 3-clause) load from public CDNs at pinned versions.
 
 ## History
 

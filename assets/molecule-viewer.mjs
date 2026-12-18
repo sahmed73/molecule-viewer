@@ -1,6 +1,7 @@
 import {GIFEncoder, quantize, applyPalette} from './gifenc.mjs';
 import {Muxer, ArrayBufferTarget} from './mp4-muxer.mjs';
-import {drawLabelCanvas} from './molecule-labels.mjs';
+import {drawLabelCanvas, labelFonts} from './molecule-labels.mjs';
+import {bondList, preferProjection, projectionLayout, rdkitLayout, cartoonSvg, loadRDKit} from './molecule-cartoon.mjs?v=3';
 import {moleculeGeometry, lightDirection} from './molecule-scene.mjs';
 import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame, structureFacts, formulaCounts, formulaMass, hillFormula} from './molecule-analysis.mjs?v=6';
 
@@ -300,6 +301,9 @@ if (typeof document !== 'undefined') {
   let rdkitReady = false;
   let rdkitPing = null;
   let rdkitPingedAt = 0;
+  let structureVersion = 0;
+  let cartoonState = {key: '', layout: null, note: '', request: 0};
+  let cartoonSourceNote = '';
   const elementColors = new Map();
   const colorPresets = {
     classic: {C: '#909090', H: '#ffffff', O: '#ff0d0d', N: '#3050f8'},
@@ -510,6 +514,7 @@ if (typeof document !== 'undefined') {
     syncStudioScene();
     if ($('molecule-label-color-mode').value === 'atom') updateAtomLabels();
     else viewer.render();
+    syncCartoon();
   }
 
   function drawBox() {
@@ -884,6 +889,7 @@ if (typeof document !== 'undefined') {
     }
     selectedAtom = selectedAtom === index ? -1 : index;
     updatePickedAtom(); updateAtomLabels();
+    if (cartoonOn()) drawCartoon();
   }
 
   function stopTrajectory() {
@@ -911,6 +917,7 @@ if (typeof document !== 'undefined') {
       [atom.x, atom.y, atom.z] = position;
     }
     box = {cell: frame.cell};
+    structureVersion++;
     displayedFrame = index;
     $('molecule-frame').value = index;
     $('molecule-frame-value').textContent = `${index + 1} / ${frameCount()} · step ${frame.timestep}`;
@@ -951,6 +958,7 @@ if (typeof document !== 'undefined') {
 
   // The address bar holds a shareable link for examples and SMILES; local files have none.
   function setShare(source) {
+    if (source && !source.view && cartoonOn()) source = {...source, view: 'cartoon'};
     shareSource = source;
     const url = new URL(location.href);
     url.search = '';
@@ -977,6 +985,8 @@ if (typeof document !== 'undefined') {
     $('molecule-spin').textContent = 'Rotate';
     viewer.clear();
     hasModel = false;
+    structureVersion++;
+    cartoonSourceNote = '';
     modelAtoms = [];
     atomOverrides.clear();
     selectedAtom = -1;
@@ -1030,6 +1040,97 @@ if (typeof document !== 'undefined') {
     const facts = structureFacts(modelAtoms);
     showFacts(facts);
     message(`${label}: ${count.toLocaleString()} atoms${format === 'lammps' ? `, ${data.bondCount.toLocaleString()} bonds` : ''}.${factsSummary(facts)}${format === 'lammps' && data.unknownTypes.length ? ` Unknown element types ${data.unknownTypes.join(', ')} are shown as X.` : ''}`);
+    syncCartoon();
+  }
+
+  // Cartoon ball-and-stick: the same atoms and bonds, redrawn as shaded balls and rods on a clean layout.
+  const cartoonOn = () => hasModel && $('molecule-style').value === 'cartoon';
+  const atomColor = (atom, index) => atomOverrides.get(index) || elementColors.get(atom.elem) || '#909090';
+
+  function syncCartoon() {
+    const on = cartoonOn();
+    const stage = $('molecule-stage');
+    const was = stage.classList.contains('is-cartoon');
+    stage.classList.toggle('is-cartoon', on);
+    $('molecule-cartoon').hidden = !on;
+    if (on && $('molecule-spin').getAttribute('aria-pressed') === 'true') $('molecule-spin').click();
+    for (const id of ['molecule-spin', 'molecule-preview', 'molecule-save-gif']) $(id).disabled = on || !hasModel;
+    $('molecule-save-video').disabled = on || !hasModel || (!webCodecs && !videoFormat);
+    if (shareSource && on !== was) setShare({...shareSource, view: on ? 'cartoon' : shareSource.view === 'cartoon' ? '' : shareSource.view});
+    if (on) drawCartoon();
+    else { cartoonState.request++; if (was) $('molecule-cartoon').replaceChildren(); }
+  }
+
+  function cartoonOptions(exporting = false) {
+    const labelsOn = $('molecule-labels').getAttribute('aria-pressed') === 'true';
+    const transparent = $('molecule-cartoon-transparent').checked;
+    const perElement = $('molecule-label-color-mode').value === 'element';
+    return {
+      visible: atom => visibleAtom(atom), color: atomColor,
+      atomSize: Number($('molecule-atom-size').value), bondRadius: Number($('molecule-bond-radius').value),
+      bondMode: $('molecule-bond-mode').value, bondColor: $('molecule-bond-color').value,
+      bondOrders: $('molecule-cartoon-orders').checked, outline: $('molecule-cartoon-outline').checked,
+      gloss: Number($('molecule-cartoon-gloss').value), rotation: Number($('molecule-cartoon-rotation').value),
+      mirror: $('molecule-cartoon-mirror').checked, perspective: $('molecule-cartoon-depth').value !== 'flat',
+      selected: exporting ? -1 : selectedAtom,
+      background: exporting && !transparent ? $('molecule-background').value : null,
+      labels: labelsOn ? {
+        show: atom => ($('molecule-label-scope').value === 'all' || atom.elem !== 'H') && !(perElement && hiddenLabelElements.has(atom.elem)),
+        font: labelFonts[$('molecule-label-font').value] || 'sans-serif', weight: $('molecule-label-weight').value,
+        scale: Number($('molecule-label-size').value) / 16,
+        color: $('molecule-label-color-mode').value === 'solid' ? null : (atom, index) => labelColor({...atom, color: atomColor(atom, index)}),
+      } : null,
+    };
+  }
+
+  async function drawCartoon() {
+    const request = ++cartoonState.request;
+    const atoms = modelAtoms, bonds = bondList(atoms);
+    const mode = $('molecule-cartoon-layout').value, depth = $('molecule-cartoon-depth').value !== 'flat';
+    const fromView = mode === 'view' || (mode === 'auto' && preferProjection(atoms, bonds));
+    const key = [structureVersion, fromView ? `view ${viewer.getView().slice(4, 8).join()}` : `rdkit ${depth}`].join('|');
+    if (cartoonState.key !== key) {
+      let layout = null, note = '';
+      if (!fromView) {
+        try {
+          const loading = setTimeout(() => { if (request === cartoonState.request) message('Loading RDKit in your browser for the cartoon layout…'); }, 300);
+          const RDKit = await loadRDKit().finally(() => clearTimeout(loading));
+          if (request !== cartoonState.request) return;
+          layout = rdkitLayout(RDKit, atoms, bonds, {depth});
+          // Bridged rings cannot be drawn flat without crossing bonds; Automatic then shows the 3D view instead.
+          if (mode === 'auto' && layout.crossings) layout = null;
+        } catch (error) { note = ` ${error.message} Showing the current 3D view instead.`; }
+      }
+      if (request !== cartoonState.request) return;
+      layout ??= projectionLayout(atoms, bonds, viewer.getView().slice(4, 8));
+      Object.assign(cartoonState, {key, layout, note});
+    }
+    const result = cartoonSvg(atoms, bonds, cartoonState.layout, cartoonOptions());
+    const container = $('molecule-cartoon');
+    container.style.setProperty('--cartoon-background', $('molecule-background').value);
+    container.innerHTML = result.svg;
+    const how = cartoonState.layout.method === 'rdkit' ? 'RDKit 2D layout' : 'projection of the 3D view';
+    message(`${currentLabel}: cartoon ball-and-stick (${how}), ${result.atoms.toLocaleString()} atoms and ${result.bonds.toLocaleString()} bonds from the structure.${cartoonState.note}${cartoonSourceNote}`, !!cartoonState.note);
+  }
+
+  function cartoonExport(outputWidth) {
+    return cartoonSvg(modelAtoms, bondList(modelAtoms), cartoonState.layout, {...cartoonOptions(true), width: outputWidth});
+  }
+
+  async function renderCartoonPng(outputWidth) {
+    const {svg} = cartoonExport(outputWidth);
+    const width = Math.round(outputWidth);
+    const image = new Image();
+    const uri = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'}));
+    try {
+      image.src = uri;
+      await image.decode();
+      const height = Math.round(width * image.naturalHeight / image.naturalWidth);
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+      return {uri: canvas.toDataURL('image/png'), width, height};
+    } finally { URL.revokeObjectURL(uri); }
   }
 
   // A 2D RDKit drawing replaces the 3D view until the next structure loads.
@@ -1056,6 +1157,7 @@ if (typeof document !== 'undefined') {
     image.alt = `2D structure drawing of ${label}`;
     image.hidden = false;
     $('molecule-stage').classList.add('is-2d');
+    syncCartoon();
     currentLabel = label;
     const counts = formulaCounts(result.formula || '');
     const facts = {formula: hillFormula(counts), mass: formulaMass(counts), molecules: 1};
@@ -1266,8 +1368,8 @@ if (typeof document !== 'undefined') {
     if (!smiles || smiles.length > 500) return message('Enter a SMILES string of 1–500 characters.', true);
     const current = ++loadId;
     clearExample();
-    const forceField = $('molecule-force-field').value;
-    const flat = $('molecule-smiles-view').value === '2d';
+    const view = $('molecule-smiles-view').value;
+    const flat = view === '2d';
     const form = $('molecule-smiles-form');
     const endpoint = flat ? form.dataset.rdkitDrawing : form.dataset.rdkitApi;
     if (!endpoint) return message('RDKit is not configured. Try loading a MOL or SDF file.', true);
@@ -1275,21 +1377,45 @@ if (typeof document !== 'undefined') {
       const wait = rdkitReady ? '' : ' The free RDKit service may take about a minute to wake.';
       message(`${flat ? 'Drawing the 2D structure with RDKit…' : 'Generating an RDKit conformer…'}${wait}`);
       const response = await fetch(endpoint, {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(flat ? {smiles} : {smiles, force_field: forceField}), signal: AbortSignal.timeout(90000),
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({smiles}), signal: AbortSignal.timeout(90000),
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !(flat ? result?.svg : result?.sdf)) throw new Error(result?.error || 'RDKit is unavailable.');
       setRdkitStatus(true);
       if (current !== loadId) return;
       if (flat) show2D(result, smiles);
-      else show(result.sdf, 'sdf', `RDKit 3D structure (${result.method})`);
-      setShare({smiles, ...(flat ? {view: '2d'} : forceField !== 'auto' ? {ff: forceField} : {})});
-    } catch (error) { if (current === loadId) message(`RDKit could not load this SMILES: ${error.message}`, true); }
+      else { setSmilesStyle(view); show(result.sdf, 'sdf', `RDKit 3D structure (${result.method})`); }
+      setShare({smiles, view: view === '3d' ? '' : view});
+    } catch (error) {
+      if (current !== loadId) return;
+      // The cartoon needs only the connectivity, so RDKit in the browser can draw it while the server is away.
+      if (view === 'cartoon') {
+        try {
+          const RDKit = await loadRDKit();
+          const mol = RDKit.get_mol(smiles);
+          if (!mol) throw new Error('RDKit could not parse this SMILES.');
+          let molblock;
+          try { mol.add_hs_in_place(); mol.set_new_coords(true); molblock = mol.get_molblock(); } finally { mol.delete(); }
+          if (current !== loadId) return;
+          setSmilesStyle(view);
+          show(molblock, 'sdf', `SMILES ${smiles}`);
+          setShare({smiles, view});
+          cartoonSourceNote = ' The RDKit server did not answer, so this cartoon was drawn in your browser; its 3D styles show flat 2D coordinates.';
+          return;
+        } catch (fallbackError) { return message(`RDKit could not draw this SMILES: ${fallbackError.message}`, true); }
+      }
+      message(`RDKit could not load this SMILES: ${error.message}`, true);
+    }
   });
+  // A cartoon SMILES opens in the cartoon style; a 3D SMILES leaves the cartoon for ball and stick.
+  function setSmilesStyle(view) {
+    const style = $('molecule-style');
+    if (view === 'cartoon') style.value = 'cartoon';
+    else if (style.value === 'cartoon') style.value = 'ball-stick';
+  }
   function syncSmilesView() {
-    const flat = $('molecule-smiles-view').value === '2d';
-    $('molecule-force-field').disabled = flat;
-    $('molecule-smiles-form').querySelector('button[type="submit"]').textContent = flat ? 'Draw 2D' : 'Load 3D';
+    const view = $('molecule-smiles-view').value;
+    $('molecule-smiles-form').querySelector('button[type="submit"]').textContent = {'2d': 'Draw 2D', cartoon: 'Draw cartoon'}[view] || 'Load 3D';
   }
   $('molecule-smiles-view').addEventListener('change', syncSmilesView);
 
@@ -1325,6 +1451,17 @@ if (typeof document !== 'undefined') {
   $('molecule-style').addEventListener('change', () => {
     if (!hasModel) return;
     applyStyle(viewer.getModel());
+  });
+  for (const id of ['molecule-cartoon-layout', 'molecule-cartoon-depth', 'molecule-cartoon-rotation', 'molecule-cartoon-gloss', 'molecule-cartoon-orders', 'molecule-cartoon-outline', 'molecule-cartoon-mirror', 'molecule-background']) {
+    $(id).addEventListener('input', () => {
+      $('molecule-cartoon-rotation-value').textContent = `${$('molecule-cartoon-rotation').value}°`;
+      $('molecule-cartoon-gloss-value').textContent = $('molecule-cartoon-gloss').value;
+      if (cartoonOn()) drawCartoon();
+    });
+  }
+  $('molecule-cartoon').addEventListener('click', event => {
+    const atom = event.target.closest?.('[data-atom]');
+    if (atom) pickAtom(Number(atom.dataset.atom));
   });
   for (const [id, output, format] of [
     ['molecule-atom-size', 'molecule-atom-size-value', value => `${Number(value).toFixed(1)}×`],
@@ -1383,10 +1520,12 @@ if (typeof document !== 'undefined') {
     event.currentTarget.setAttribute('aria-pressed', String(enabled));
     event.currentTarget.textContent = enabled ? 'Hide element labels' : 'Show element labels';
     updateAtomLabels();
+    if (cartoonOn()) drawCartoon();
   });
   $('molecule-label-color-mode').addEventListener('change', () => {
     showLabelColors();
     if (hasModel) updateAtomLabels();
+    if (cartoonOn()) drawCartoon();
   });
   for (const id of ['molecule-label-scope', 'molecule-label-size', 'molecule-label-font', 'molecule-label-weight', 'molecule-label-text-color', 'molecule-label-outline', 'molecule-label-outline-color', 'molecule-label-bg-color', 'molecule-label-opacity']) {
     $(id).addEventListener('input', () => {
@@ -1394,6 +1533,7 @@ if (typeof document !== 'undefined') {
       $('molecule-label-outline-value').textContent = `${$('molecule-label-outline').value} px`;
       $('molecule-label-opacity-value').textContent = `${Math.round(Number($('molecule-label-opacity').value) * 100)}%`;
       if (hasModel) updateAtomLabels();
+      if (cartoonOn()) drawCartoon();
     });
   }
   const renderPanel = $('molecule-render-settings');
@@ -1437,7 +1577,7 @@ if (typeof document !== 'undefined') {
   $('molecule-save').addEventListener('click', async () => {
     try {
       const requestedWidth = Number($('molecule-export-width').value);
-      const image = drawing2d ? await render2DPng(requestedWidth) : await renderPng(requestedWidth);
+      const image = drawing2d ? await render2DPng(requestedWidth) : cartoonOn() ? await renderCartoonPng(requestedWidth) : await renderPng(requestedWidth);
       download(image.uri, 'molecule.png');
       message(`Saved ${image.width} × ${image.height} PNG.${image.width < requestedWidth * 0.98 ? ' Browser size limit reached.' : ''}`);
     } catch { message('High-resolution image export failed. Try 2000 px.', true); }
@@ -1447,6 +1587,16 @@ if (typeof document !== 'undefined') {
     button.disabled = true;
     try {
       message(`Creating ${format}…`);
+      if (cartoonOn() && format === 'SVG') {
+        const {svg} = cartoonExport(Number($('molecule-export-width').value));
+        downloadBlob(new Blob([svg], {type: 'image/svg+xml'}), 'molecule-cartoon.svg');
+        return message(`Saved the cartoon as a vector SVG${$('molecule-cartoon-transparent').checked ? ' with a transparent background' : ''}.`);
+      }
+      if (cartoonOn()) {
+        const image = await renderCartoonPng(Number($('molecule-export-width').value));
+        downloadBlob(await imagePdf(image), 'molecule-cartoon.pdf');
+        return message(`Saved ${image.width} × ${image.height} PDF of the cartoon.`);
+      }
       if (drawing2d && format === 'SVG') {
         downloadBlob(new Blob([drawing2d.svg], {type: 'image/svg+xml'}), 'molecule-2d.svg');
         return message('Saved the 2D drawing as a vector SVG (lines and text stay editable).');
@@ -1521,12 +1671,12 @@ if (typeof document !== 'undefined') {
   });
 
   // Keyboard shortcuts, ignored while typing in a field or with a modifier key held.
-  const shortcutHelp = 'Shortcuts: F fit view, Shift+F fullscreen, R rotate, L element labels, H hide hydrogens, 1/2/3 ball and stick / stick / space filling, P save PNG.';
+  const shortcutHelp = 'Shortcuts: F fit view, Shift+F fullscreen, R rotate, L element labels, H hide hydrogens, 1/2/3/4 ball and stick / stick / space filling / cartoon, P save PNG.';
   document.addEventListener('keydown', event => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
     if (event.target.closest?.('input, select, textarea, [contenteditable="true"]')) return;
     const press = id => { if (!$(id).disabled) $(id).click(); };
-    const styles = {'1': 'ball-stick', '2': 'stick', '3': 'sphere'};
+    const styles = {'1': 'ball-stick', '2': 'stick', '3': 'sphere', '4': 'cartoon'};
     const key = event.key;
     if (key === 'F' && event.shiftKey) press('molecule-fullscreen');
     else if (key === 'f') press('molecule-reset');
@@ -1540,19 +1690,19 @@ if (typeof document !== 'undefined') {
     event.preventDefault();
   });
 
-  // Shareable links: ?example=caffeine, or ?smiles=CCO with optional ff=uff or view=2d.
+  // Shareable links: ?example=caffeine, or ?smiles=CCO, with optional view=2d (SMILES only) or view=cartoon.
   const params = new URLSearchParams(location.search);
   const exampleParam = params.get('example');
   const smilesParam = params.get('smiles');
   if (exampleParam) {
     const option = [...exampleSelect.options].find(item => item.value === `${exampleParam}.mol`);
+    if (params.get('view') === 'cartoon') $('molecule-style').value = 'cartoon';
     if (option) { exampleSelect.value = option.value; exampleSelect.dispatchEvent(new Event('change')); }
     else message(`No example named “${exampleParam}”.`, true);
   } else if (smilesParam) {
     $('molecule-smiles').value = smilesParam.slice(0, 500);
-    if (params.get('view') === '2d') $('molecule-smiles-view').value = '2d';
+    if (['2d', 'cartoon'].includes(params.get('view'))) $('molecule-smiles-view').value = params.get('view');
     syncSmilesView();
-    if ([...$('molecule-force-field').options].some(option => option.value === params.get('ff'))) $('molecule-force-field').value = params.get('ff');
     $('molecule-smiles-form').requestSubmit();
   }
 }
