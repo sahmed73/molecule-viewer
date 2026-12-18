@@ -386,7 +386,6 @@
                 <input id="molecule-fov" type="range" min="5" max="60" step="1" value="20" data-unit="°">
                 <label class="molecule-box-check" for="molecule-fog"><input id="molecule-fog" type="checkbox" checked> Depth fog (fade distant atoms)</label>
                 <label class="molecule-inline-color" for="molecule-background">Background <input id="molecule-background" type="color" value="#ffffff"></label>
-                <label class="molecule-box-check" for="molecule-transparent"><input id="molecule-transparent" type="checkbox"> Transparent background (PNG)</label>
                 <label class="molecule-box-check" for="molecule-outline"><input id="molecule-outline" type="checkbox"> Outline</label>
                 <label for="molecule-outline-width">Outline width <output id="molecule-outline-width-value">0.1 Å</output></label>
                 <input id="molecule-outline-width" type="range" min="0.02" max="0.5" step="0.01" value="0.1" data-unit=" Å">
@@ -440,10 +439,13 @@
                   <option value="7000">7000 px</option>
                 </select>
                 <button id="molecule-save" type="button" disabled>Save PNG</button>
+                <button id="molecule-copy-png" type="button" disabled>Copy PNG</button>
                 <button id="molecule-save-svg" type="button" disabled>Save SVG</button>
                 <button id="molecule-save-pdf" type="button" disabled>Save PDF</button>
+                <label class="molecule-check" for="molecule-transparent" data-modes="3d"><input id="molecule-transparent" type="checkbox"> Transparent background</label>
                 <label class="molecule-check" for="molecule-export-transparent" data-modes="2d cartoon"><input id="molecule-export-transparent" type="checkbox" checked> Transparent background</label>
               </div>
+              <small id="molecule-copy-status" class="molecule-export-note" role="status" aria-live="polite"></small>
               <small class="molecule-export-note" data-modes="3d">SVG and PDF embed the shaded PNG; atoms and bonds are not individually editable. Your browser may limit large image sizes.</small>
               <small class="molecule-export-note" data-modes="2d cartoon">SVG is a true vector drawing. Transparent background applies to PNG and SVG; PDF is always on white.</small>
               <fieldset class="molecule-animation" data-modes="3d">
@@ -468,7 +470,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=11"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=12"></script>
       </div>
     </main>
 

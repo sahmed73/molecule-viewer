@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {bondList, splitHydrogens, projectionLayout, completeLayout, cartoonSvg, preferProjection, hydrogenDirections, ballScale, layoutMolblock} from '../assets/molecule-cartoon.mjs';
-import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth} from '../assets/molecule-viewer.mjs';
+import {parseLammps, moleculeStyle, boxEdges, exportDimensions, pngDimensions, imageSvg, animationAngle, videoBitrate, animationWidths, gifMaxWidth, copyPngToClipboard} from '../assets/molecule-viewer.mjs';
 import {moleculeGeometry, lightDirection} from '../assets/molecule-scene.mjs';
 import {GIFEncoder, quantize, applyPalette} from '../assets/gifenc.mjs';
 import {cellFromBounds, cartesian, fractional, wrapPosition, measure, parseDump, indexDump, readDumpFrame, structureFacts, hillFormula, formulaCounts, formulaMass} from '../assets/molecule-analysis.mjs';
+
+globalThis.ClipboardItem = class { constructor(types) { this.types = types; } };
+let copiedItem, rendered = false;
+const copied = copyPngToClipboard(() => {
+  rendered = true;
+  return {uri: 'data:image/png;base64,aGVsbG8=', width: 7000, height: 4000};
+}, {write(items) { copiedItem = items[0]; assert.equal(rendered, false); return Promise.resolve(); }});
+const copiedImage = await copied;
+assert.equal(copiedImage.width, 7000);
+const copiedBlob = await copiedItem.types['image/png'];
+assert.equal(copiedBlob.type, 'image/png');
+assert.equal(await copiedBlob.text(), 'hello');
+assert.throws(() => copyPngToClipboard(() => {}, null), /not available/);
+await assert.rejects(copyPngToClipboard(() => { throw new Error('render failed'); }, {write: () => Promise.resolve()}), /render failed/);
+await assert.rejects(copyPngToClipboard(() => ({uri: 'data:image/png;base64,aA=='}), {write: () => Promise.reject(new Error('permission denied'))}), /permission denied/);
+delete globalThis.ClipboardItem;
 
 const data = `LAMMPS data file
 

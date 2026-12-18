@@ -222,6 +222,19 @@ export function pngDimensions(uri) {
   return {width, height};
 }
 
+export function copyPngToClipboard(render, clipboard) {
+  if (!clipboard?.write || typeof ClipboardItem !== 'function') throw new Error('Image copying is not available in this browser. Save the PNG instead.');
+  const image = Promise.resolve().then(render);
+  const blob = image.then(async result => (await fetch(result.uri)).blob());
+  try {
+    const copy = clipboard.write([new ClipboardItem({'image/png': blob})]);
+    return Promise.all([image, blob, copy]).then(([result]) => result);
+  } catch (error) {
+    blob.catch(() => {});
+    throw error;
+  }
+}
+
 export function imageSvg({uri, width, height}) {
   if (!uri.startsWith('data:image/png;base64,') || ![width, height].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('Invalid PNG for SVG export.');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image width="${width}" height="${height}" href="${uri}"/></svg>`;
@@ -1018,6 +1031,7 @@ if (typeof document !== 'undefined') {
     $('molecule-element-colors').textContent = 'Load a molecule to choose colors.';
     updatePickedAtom();
     $('molecule-save').disabled = true;
+    $('molecule-copy-png').disabled = true;
     $('molecule-save-svg').disabled = true;
     $('molecule-save-pdf').disabled = true;
     $('molecule-save-gif').disabled = true;
@@ -1048,6 +1062,7 @@ if (typeof document !== 'undefined') {
     updateAtomLabels();
     hasModel = true;
     $('molecule-save').disabled = false;
+    $('molecule-copy-png').disabled = false;
     $('molecule-save-svg').disabled = false;
     $('molecule-save-pdf').disabled = false;
     $('molecule-save-gif').disabled = false;
@@ -1183,7 +1198,7 @@ if (typeof document !== 'undefined') {
     $('molecule-spin').setAttribute('aria-pressed', 'false');
     $('molecule-spin').textContent = 'Rotate';
     for (const id of ['molecule-save-gif', 'molecule-save-video', 'molecule-preview', 'molecule-labels', 'molecule-spin', 'molecule-scene-save']) $(id).disabled = true;
-    for (const id of ['molecule-save', 'molecule-save-svg', 'molecule-save-pdf']) $(id).disabled = false;
+    for (const id of ['molecule-save', 'molecule-copy-png', 'molecule-save-svg', 'molecule-save-pdf']) $(id).disabled = false;
     $('molecule-element-colors').textContent = 'Element colors apply to 3D structures.';
     updatePickedAtom();
     if (drawing2d) URL.revokeObjectURL($('molecule-2d').src);
@@ -1631,6 +1646,7 @@ if (typeof document !== 'undefined') {
     applyRenderSettings();
   });
   $('molecule-renderer').addEventListener('change', setRenderer);
+  $('molecule-transparent').addEventListener('input', applyRenderSettings);
   new ResizeObserver(() => { if (!exporting) sizeStudio(); }).observe($('molecule-canvas'));
   showRenderValues();
   applyRenderSettings();
@@ -1648,13 +1664,29 @@ if (typeof document !== 'undefined') {
     requestAnimationFrame(() => { viewer?.resize(); viewer?.render(); sizeStudio(); });
   });
   window.addEventListener('resize', () => { if (!exporting) viewer?.resize(); });
+  function renderSelectedPng(width) {
+    return drawing2d ? render2DPng(width) : cartoonOn() ? renderCartoonPng(width) : renderPng(width);
+  }
   $('molecule-save').addEventListener('click', async () => {
     try {
       const requestedWidth = Number($('molecule-export-width').value);
-      const image = drawing2d ? await render2DPng(requestedWidth) : cartoonOn() ? await renderCartoonPng(requestedWidth) : await renderPng(requestedWidth);
+      const image = await renderSelectedPng(requestedWidth);
       download(image.uri, 'molecule.png');
       message(`Saved ${image.width} × ${image.height} PNG.${image.width < requestedWidth * 0.98 ? ' Browser size limit reached.' : ''}`);
     } catch { message('High-resolution image export failed. Try 2000 px.', true); }
+  });
+  $('molecule-copy-png').addEventListener('click', async () => {
+    const button = $('molecule-copy-png');
+    const output = $('molecule-copy-status');
+    button.disabled = true;
+    output.textContent = 'Preparing PNG for the clipboard…';
+    try {
+      const requestedWidth = Number($('molecule-export-width').value);
+      const result = await copyPngToClipboard(() => renderSelectedPng(requestedWidth), navigator.clipboard);
+      output.textContent = `Copied ${result.width} × ${result.height} px PNG to the clipboard.${result.width < requestedWidth * 0.98 ? ' Browser size limit reached.' : ''}`;
+    } catch (error) {
+      output.textContent = `Could not copy the PNG. ${error.message || 'Try saving the PNG instead.'}`;
+    } finally { button.disabled = false; }
   });
   for (const [id, format] of [['molecule-save-svg', 'SVG'], ['molecule-save-pdf', 'PDF']]) $(id).addEventListener('click', async () => {
     const button = $(id);

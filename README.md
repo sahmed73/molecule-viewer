@@ -106,6 +106,8 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
   draws each style, and `assets/molecule-labels.mjs` draws the labels for both
   renderers.
 - Exports render the 3D canvas itself at the chosen size, and labels scale with it.
+  Copy PNG uses the same selected width and background as Save PNG, and reports
+  the actual dimensions; image clipboard support depends on the browser.
   Rotation videos are encoded frame by frame with WebCodecs and packaged as MP4 by
   the bundled `mp4-muxer` 5.2.2; browsers without WebCodecs fall back to real-time
   recording. GIFs use the bundled `gifenc`.
