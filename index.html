@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
-    <link rel="stylesheet" href="assets/molecule-viewer.css?v=7">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=8">
     <link rel="preconnect" href="https://sahmed73-molecule-rdkit.onrender.com" crossorigin>
     <script>fetch('https://sahmed73-molecule-rdkit.onrender.com/health', {signal: AbortSignal.timeout(90000)}).catch(() => {});</script>
     <script type="module" src="assets/site-chrome.mjs"></script>
@@ -43,7 +43,7 @@
 
     <main id="main-content" class="page-content" tabindex="-1">
       <div class="wrapper">
-        <div class="molecule-tool">
+        <div class="molecule-tool" data-mode="3d">
           <h1>Molecule viewer</h1>
           <p>Explore a molecule or simulation structure in 3D, or draw it as a cartoon ball-and-stick model. Choose a local file, enter a SMILES string, or open an example below.</p>
 
@@ -52,27 +52,29 @@
               <nav class="molecule-tabs" aria-label="Viewer tools">
                 <button type="button" data-panel="load" aria-pressed="true">Open</button>
                 <button type="button" data-panel="analyze" aria-pressed="false">Analyze</button>
-                <button type="button" data-panel="appearance" aria-pressed="false">Style</button>
-                <button type="button" data-panel="render" aria-pressed="false">Lighting</button>
+                <button type="button" data-panel="appearance" aria-pressed="false" data-modes="3d cartoon">Style</button>
+                <button type="button" data-panel="render" aria-pressed="false" data-modes="3d">Lighting</button>
               </nav>
               <section data-tool-panel="load" aria-label="Open structures">
+              <label for="molecule-drawing">Drawing style</label>
+              <select id="molecule-drawing">
+                <option value="3d">3D structure (default)</option>
+                <option value="2d">2D structure drawing</option>
+                <option value="cartoon">Cartoon ball-and-stick</option>
+              </select>
+              <small>Applies to examples, SMILES, and files. Changing it redraws the current structure. Controls that do not apply to the style are hidden.</small>
+
               <label for="molecule-file">Structure file</label>
               <input id="molecule-file" type="file" accept=".data,.mol,.sdf,.pdb,.xyz">
               <small>Supports LAMMPS <code>.data</code> (full, molecular, atomic, or charge atom style), MOL/SDF, PDB, and XYZ. You can also drop a file onto the viewer. Local files stay in your browser.</small>
 
-              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-drawing="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-2d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
+              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
                 <label for="molecule-smiles">SMILES</label>
                 <div class="molecule-input-row">
                   <input id="molecule-smiles" type="text" placeholder="CCO" maxlength="500" autocomplete="off" spellcheck="false">
                   <button type="submit">Load 3D</button>
                 </div>
-                <label for="molecule-smiles-view">Drawing</label>
-                <select id="molecule-smiles-view">
-                  <option value="3d">3D structure (default)</option>
-                  <option value="2d">2D structure drawing</option>
-                  <option value="cartoon">Cartoon ball-and-stick</option>
-                </select>
-                <small>RDKit generates the 3D coordinates, the 2D drawing, or the cartoon layout.</small>
+                <small>RDKit generates the 3D coordinates on a server, and draws 2D structures and cartoons in your browser.</small>
                 <small id="molecule-rdkit-status" aria-live="polite">Checking the RDKit service…</small>
               </form>
 
@@ -136,7 +138,7 @@
                   <dl id="molecule-facts" class="molecule-facts"><dt>Formula</dt><dd>—</dd></dl>
                   <small>Formula and mass count every atom in the file, including hidden ones. Masses use standard atomic weights.</small>
                 </fieldset>
-                <fieldset class="molecule-appearance">
+                <fieldset class="molecule-appearance" data-modes="3d cartoon">
                   <legend>Measure</legend>
                   <label for="molecule-measure">Measurement</label>
                   <select id="molecule-measure"><option value="0">Select atom</option><option value="2">Distance (2 atoms)</option><option value="3">Angle (3 atoms)</option><option value="4">Dihedral (4 atoms)</option></select>
@@ -147,7 +149,7 @@
                   <small>Measurements use the positions displayed, without a periodic minimum-image correction. Units follow the input file.</small>
                   <p id="molecule-atom-info">No atom selected.</p>
                 </fieldset>
-                <fieldset id="molecule-filter-controls" class="molecule-appearance" hidden>
+                <fieldset id="molecule-filter-controls" class="molecule-appearance" data-modes="3d cartoon" hidden>
                   <legend>Filter atoms</legend>
                   <label for="molecule-filter-type">Atom type</label>
                   <select id="molecule-filter-type"><option value="">All types</option></select>
@@ -155,7 +157,7 @@
                   <select id="molecule-filter-id"><option value="">All molecules</option></select>
                   <button id="molecule-filter-reset" type="button">Show all atoms</button>
                 </fieldset>
-                <fieldset id="molecule-trajectory-controls" class="molecule-appearance">
+                <fieldset id="molecule-trajectory-controls" class="molecule-appearance" data-modes="3d">
                   <legend>Trajectory</legend>
                   <label for="molecule-dump">LAMMPS dump</label>
                   <input id="molecule-dump" type="file" accept=".dump,.lammpstrj,.txt">
@@ -168,7 +170,7 @@
                 </fieldset>
               </section>
               <section data-tool-panel="appearance" aria-label="Appearance" hidden>
-              <fieldset class="molecule-appearance">
+              <fieldset class="molecule-appearance" data-modes="3d cartoon">
                 <legend>Appearance</legend>
                 <label for="molecule-atom-size">Atom size <output id="molecule-atom-size-value">1.0×</output></label>
                 <input id="molecule-atom-size" type="range" min="0.3" max="2" step="0.1" value="1">
@@ -219,7 +221,7 @@
                   <button id="molecule-picked-reset" type="button" disabled>Use element color</button>
                 </div>
               </fieldset>
-              <fieldset id="molecule-cartoon-settings" class="molecule-appearance">
+              <fieldset id="molecule-cartoon-settings" class="molecule-appearance" data-modes="cartoon">
                 <legend>Cartoon ball-and-stick</legend>
                 <label for="molecule-cartoon-layout">Layout</label>
                 <select id="molecule-cartoon-layout">
@@ -239,10 +241,10 @@
                 <label class="molecule-box-check" for="molecule-cartoon-orders"><input id="molecule-cartoon-orders" type="checkbox" checked> Show double and triple bonds</label>
                 <label class="molecule-box-check" for="molecule-cartoon-outline"><input id="molecule-cartoon-outline" type="checkbox" checked> Outline atoms and bonds</label>
                 <label class="molecule-box-check" for="molecule-cartoon-mirror"><input id="molecule-cartoon-mirror" type="checkbox"> Mirror</label>
-                <label class="molecule-box-check" for="molecule-cartoon-transparent"><input id="molecule-cartoon-transparent" type="checkbox" checked> Transparent background in PNG and SVG</label>
-                <small>Choose “Cartoon ball-and-stick” as the style beside the viewer (shortcut <kbd>4</kbd>). Bonds come from the structure exactly; only the positions are redrawn, so angles and distances are not to scale. Automatic uses an RDKit 2D layout, or the 3D view for cages and large systems. Atom size, bond radius, bond and element colors, labels, and Hide hydrogens apply too.</small>
+                <label class="molecule-inline-color" for="molecule-cartoon-background">Background <input id="molecule-cartoon-background" type="color" value="#ffffff"></label>
+                <small>Shown when “Cartoon ball-and-stick” is the drawing style (shortcut <kbd>4</kbd>). Bonds come from the structure exactly; only the positions are redrawn, so angles and distances are not to scale. Automatic uses an RDKit 2D layout, or the 3D view for cages and large systems. Atom size, bond radius, bond and element colors, labels, and Hide hydrogens apply too.</small>
               </fieldset>
-              <details class="molecule-disclosure"><summary>Element label settings</summary>
+              <details class="molecule-disclosure" data-modes="3d cartoon"><summary>Element label settings</summary>
               <fieldset class="molecule-appearance molecule-label-settings">
                 <legend>Element labels</legend>
                 <label for="molecule-label-scope">Label atoms</label>
@@ -411,19 +413,18 @@
               <div class="molecule-view-options">
               <p id="molecule-status" role="status" aria-live="polite">Load a molecule to begin.</p>
               <div class="molecule-controls" aria-label="Viewer controls">
-                <label for="molecule-style">Style</label>
-                <select id="molecule-style">
+                <label for="molecule-style" data-modes="3d">Style</label>
+                <select id="molecule-style" data-modes="3d">
                   <option value="ball-stick">Ball and stick</option>
                   <option value="stick">Stick</option>
                   <option value="sphere">Space filling</option>
-                  <option value="cartoon">Cartoon ball-and-stick</option>
                 </select>
-                <button id="molecule-reset" type="button">Fit view</button>
-                <button id="molecule-spin" type="button" aria-pressed="false" disabled>Rotate</button>
-                <label for="molecule-spin-speed">Speed <output id="molecule-spin-speed-value">1.00×</output></label>
-                <input id="molecule-spin-speed" type="range" min="0.25" max="3" step="0.25" value="1" aria-label="Live rotation speed">
-                <button id="molecule-labels" type="button" aria-pressed="false" disabled>Show element labels</button>
-                <label class="molecule-check" for="molecule-hide-h"><input id="molecule-hide-h" type="checkbox"> Hide hydrogens</label>
+                <button id="molecule-reset" type="button" data-modes="3d">Fit view</button>
+                <button id="molecule-spin" type="button" aria-pressed="false" data-modes="3d" disabled>Rotate</button>
+                <label for="molecule-spin-speed" data-modes="3d">Speed <output id="molecule-spin-speed-value">1.00×</output></label>
+                <input id="molecule-spin-speed" type="range" min="0.25" max="3" step="0.25" value="1" aria-label="Live rotation speed" data-modes="3d">
+                <button id="molecule-labels" type="button" aria-pressed="false" data-modes="3d cartoon" disabled>Show element labels</button>
+                <label class="molecule-check" for="molecule-hide-h" data-modes="3d cartoon"><input id="molecule-hide-h" type="checkbox"> Hide hydrogens</label>
               </div>
               <small id="molecule-label-note" class="molecule-export-note" hidden>Large structures show up to 120 representative labels. Click any atom to identify it.</small>
               <div class="molecule-export" aria-label="Image export">
@@ -437,9 +438,11 @@
                 <button id="molecule-save" type="button" disabled>Save PNG</button>
                 <button id="molecule-save-svg" type="button" disabled>Save SVG</button>
                 <button id="molecule-save-pdf" type="button" disabled>Save PDF</button>
+                <label class="molecule-check" for="molecule-export-transparent" data-modes="2d cartoon"><input id="molecule-export-transparent" type="checkbox" checked> Transparent background</label>
               </div>
-              <small class="molecule-export-note">For 3D views, SVG and PDF embed the shaded PNG; atoms and bonds are not individually editable. 2D drawings and cartoons save as true vector SVG. Your browser may limit large image sizes.</small>
-              <fieldset class="molecule-animation">
+              <small class="molecule-export-note" data-modes="3d">SVG and PDF embed the shaded PNG; atoms and bonds are not individually editable. Your browser may limit large image sizes.</small>
+              <small class="molecule-export-note" data-modes="2d cartoon">SVG is a true vector drawing. Transparent background applies to PNG and SVG; PDF is always on white.</small>
+              <fieldset class="molecule-animation" data-modes="3d">
                 <legend>Rotation animation</legend>
                 <label for="molecule-animation-from">From <input id="molecule-animation-from" type="number" min="-720" max="720" step="1" value="0">°</label>
                 <label for="molecule-animation-to">To <input id="molecule-animation-to" type="number" min="-720" max="720" step="1" value="360">°</label>
@@ -455,13 +458,13 @@
               </div>
             </div>
           </div>
-          <p class="molecule-help">Keyboard shortcuts: <kbd>F</kbd> fit view, <kbd>Shift</kbd>+<kbd>F</kbd> fullscreen, <kbd>R</kbd> rotate, <kbd>L</kbd> element labels, <kbd>H</kbd> hide hydrogens, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> ball and stick, stick, space filling, cartoon, <kbd>P</kbd> save PNG, <kbd>?</kbd> list shortcuts.</p>
+          <p class="molecule-help">Keyboard shortcuts: <kbd>F</kbd> fit view, <kbd>Shift</kbd>+<kbd>F</kbd> fullscreen, <kbd>R</kbd> rotate, <kbd>L</kbd> element labels, <kbd>H</kbd> hide hydrogens, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 3D ball and stick, stick, space filling, <kbd>4</kbd> cartoon, <kbd>5</kbd> 2D drawing, <kbd>P</kbd> save PNG, <kbd>?</kbd> list shortcuts.</p>
           <p class="molecule-help">Drag to rotate, scroll or pinch to zoom, and right drag to pan. LAMMPS files need a Masses section or element comments for element colors. Orthogonal and triclinic LAMMPS boxes are supported.</p>
           <p class="molecule-help">I built this molecular viewer with help from Codex (GPT-6-Sol). It is currently in beta. <a href="https://github.com/sahmed73/molecule-viewer">Source code on GitHub</a>.</p>
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=10"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=11"></script>
       </div>
     </main>
 

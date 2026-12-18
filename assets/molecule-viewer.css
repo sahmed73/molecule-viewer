@@ -36,7 +36,9 @@
 .molecule-tool button:disabled { opacity: .5; cursor: not-allowed; }
 .molecule-tool button:focus-visible, .molecule-tool input:focus-visible, .molecule-tool select:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .molecule-examples { display: flex; flex-direction: column; gap: 6px; margin-top: 20px; }
-.molecule-examples select { width: 100%; }
+.molecule-examples select, #molecule-drawing { width: 100%; }
+#molecule-drawing { margin: 5px 0 4px; }
+#molecule-drawing + small { display: block; margin-bottom: 14px; }
 .molecule-appearance { min-width: 0; margin: 26px 0 0; padding: 12px; border: 1px solid var(--rule); border-radius: 4px; }
 .molecule-appearance legend { font-weight: 600; }
 .molecule-appearance label { font-size: .84rem; }
@@ -126,3 +128,7 @@
 .molecule-cartoon [data-atom] { cursor: pointer; }
 .molecule-stage.is-cartoon #molecule-canvas { visibility: hidden; }
 .molecule-stage:fullscreen .molecule-cartoon { border: 0; border-radius: 0; }
+/* Controls that do not apply to the current drawing style (data-mode on .molecule-tool) are hidden. */
+.molecule-tool[data-mode="3d"] [data-modes]:not([data-modes~="3d"]),
+.molecule-tool[data-mode="2d"] [data-modes]:not([data-modes~="2d"]),
+.molecule-tool[data-mode="cartoon"] [data-modes]:not([data-modes~="cartoon"]) { display: none !important; }

@@ -78,10 +78,14 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
   SMILES with RDKit 3D coordinates. `scripts/make_examples.py` rebuilds every example
   except PAO, ZDDP (dibutyl), and ADPA, and checks each one's stereochemistry against
   its PubChem InChIKey (needs `pip install rdkit`).
-- SMILES goes to an RDKit service on Render for a 3D structure (ETKDGv3, then MMFF94 or
-  UFF, chosen automatically) or a 2D drawing. That service's code and `render.yaml`
-  live in the website repository (`rdkit-api/`), and its URLs are set in
-  `data-rdkit-api` and `data-rdkit-drawing` in `index.html`.
+- The Drawing style menu (3D, 2D drawing, or cartoon) applies to examples, SMILES, and
+  files, and changing it redraws what is loaded. Controls marked with `data-modes` in
+  `index.html` are hidden by CSS unless they apply to the style on screen.
+- SMILES in 3D or cartoon style goes to an RDKit service on Render for a 3D structure
+  (ETKDGv3, then MMFF94 or UFF, chosen automatically). That service's code and
+  `render.yaml` live in the website repository (`rdkit-api/`), and its URL is set in
+  `data-rdkit-api` in `index.html`. 2D drawings are made in the browser with RDKit.js,
+  from the SMILES, the MOL/SDF text, or the loaded atoms and bonds.
 - The cartoon ball-and-stick style (`assets/molecule-cartoon.mjs`) redraws the loaded
   structure as shaded balls and rods in SVG. The atoms and bonds are the structure's
   own; only the positions change. Heavy atoms get a clean 2D layout from

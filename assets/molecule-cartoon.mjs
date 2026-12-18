@@ -410,3 +410,41 @@ export function rdkitLayout(RDKit, atoms, bonds, {depth = true} = {}) {
   if (!best) throw new Error('RDKit could not lay out this structure.');
   return {...completeLayout(atoms, bonds, alignLongAxis(best.points), {depth}), crossings: best.crossed};
 }
+
+// Molblock of a whole loaded structure (all atoms, positions, and bond orders), for files that have none of their own.
+export function structureMolblock(atoms, bonds) {
+  if (atoms.length > RDKIT_LAYOUT_LIMIT) throw new Error(`2D drawings are limited to ${RDKIT_LAYOUT_LIMIT} atoms.`);
+  const pad = (value, width) => String(value).padStart(width);
+  const lines = ['structure', '  molecule-viewer', '', `${pad(atoms.length, 3)}${pad(bonds.length, 3)}  0  0  0  0  0  0  0  0999 V2000`];
+  for (const atom of atoms) {
+    const element = symbol(atom.elem);
+    lines.push(`${[atom.x, atom.y, atom.z].map(value => (Number(value) || 0).toFixed(4).padStart(10)).join('')} ${(element in covalent ? element : 'C').padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+  }
+  for (const [i, j, order] of bonds) lines.push(`${pad(i + 1, 3)}${pad(j + 1, 3)}${pad(Math.min(3, Math.max(1, Math.round(order))), 3)}  0`);
+  lines.push('M  END');
+  return lines.join('\n');
+}
+
+// Element counts from a V2000 molblock with explicit hydrogens, as a formula string like C8H10N4O2.
+export function molblockFormula(molblock) {
+  const lines = molblock.split('\n');
+  const count = Number(lines[3].slice(0, 3));
+  const counts = {};
+  for (const line of lines.slice(4, 4 + count)) { const element = line.slice(31, 34).trim(); counts[element] = (counts[element] || 0) + 1; }
+  return Object.entries(counts).map(([element, n]) => `${element}${n > 1 ? n : ''}`).join('');
+}
+
+// A 2D structure drawing (SVG) with RDKit in the browser, from a SMILES string or a molblock.
+export function rdkitDrawing(RDKit, {smiles, molblock}) {
+  const mol = smiles ? RDKit.get_mol(smiles)
+    : RDKit.get_mol(molblock, JSON.stringify({removeHs: true})) || RDKit.get_mol(molblock, JSON.stringify({sanitize: false, removeHs: true}));
+  if (!mol) throw new Error(smiles ? 'RDKit could not parse this SMILES.' : 'RDKit could not read this structure.');
+  try {
+    RDKit.prefer_coordgen(true);
+    mol.set_new_coords(true);
+    const svg = mol.get_svg_with_highlights(JSON.stringify({width: 800, height: 600, addStereoAnnotation: true, bondLineWidth: 2, clearBackground: false, padding: 0.08}));
+    let formula = '';
+    try { formula = molblockFormula(mol.add_hs()); } catch { /* The facts panel then shows no formula. */ }
+    return {svg, width: 800, height: 600, formula};
+  } finally { mol.delete(); }
+}
