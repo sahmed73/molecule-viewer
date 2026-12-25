@@ -1816,5 +1816,9 @@ if (typeof document !== 'undefined') {
   } else if (smilesParam) {
     $('molecule-smiles').value = smilesParam.slice(0, 500);
     $('molecule-smiles-form').requestSubmit();
+  } else {
+    // A plain visit opens with a molecule from my research instead of an empty canvas.
+    exampleSelect.value = 'adpa-dioctyl.mol';
+    exampleSelect.dispatchEvent(new Event('change'));
   }
 }
