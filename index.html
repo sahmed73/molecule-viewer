@@ -483,16 +483,7 @@
       </div>
     </footer>
 
-    <!-- Cloudflare Web Analytics, as on the rest of the website -->
-    <script>
-      let excludeThisBrowser = false;
-      try { excludeThisBrowser = localStorage.getItem("site-analytics-opt-out") === "1"; } catch (error) {}
-      if (!excludeThisBrowser) {
-        const beacon = document.createElement("script");
-        beacon.type = "module";
-        beacon.src = "https://static.cloudflareinsights.com/beacon.min.js?token=5a2ba45227194962884afd365410bcbb";
-        document.body.append(beacon);
-      }
-    </script>
+    <!-- Visitor counting, shared with the rest of the website -->
+    <script src="/assets/analytics.js" defer></script>
   </body>
 </html>
