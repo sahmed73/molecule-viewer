@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Molecule viewer user guide | Shihab Ahmed</title>
+    <meta name="description" content="How to open LAMMPS dumps and other files in the molecule viewer, find bond changes, color by property, make plots, export video, embed, and cite.">
+    <link rel="canonical" href="https://shihabahmed.com/molecule-viewer/guide.html">
+    <meta property="og:title" content="Molecule viewer user guide">
+    <meta property="og:description" content="How to open LAMMPS dumps and other files in the molecule viewer, find bond changes, color by property, make plots, export video, embed, and cite.">
+    <meta property="og:url" content="https://shihabahmed.com/molecule-viewer/guide.html">
+    <meta property="og:site_name" content="Shihab Ahmed">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="https://shihabahmed.com/assets/social/molecule-viewer.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+    <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
+    <link rel="stylesheet" href="/assets/main.css">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=9">
+    <script type="module" src="assets/site-chrome.mjs"></script>
+  </head>
+
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <!-- Replaced by the website's own header and footer once they load (assets/site-chrome.mjs). -->
+    <header class="site-header">
+      <div class="wrapper header-inner">
+        <a class="site-title" href="/">Shihab Ahmed</a>
+        <nav class="site-nav" aria-label="Main navigation">
+          <a href="/publications/">Publications</a>
+          <a href="/research/">Research</a>
+          <a href="/molecule-viewer/" aria-current="page">Molecule viewer</a>
+          <a href="/blog/">Blog</a>
+          <a href="/assets/Shihab_Ahmed_CV.pdf">CV</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content" class="page-content" tabindex="-1">
+      <div class="wrapper molecule-guide">
+        <h1>Molecule viewer user guide</h1>
+        <p>The <a href="./">molecule viewer</a> shows molecules, crystals, and simulation trajectories in your browser. Files you choose from your computer are read on your computer and are not uploaded. A SMILES string is different: for a 3D view it is sent to a small RDKit server that returns the coordinates.</p>
+
+        <h2 id="open">Open files</h2>
+        <p>Choose files in the Open panel or drop them onto the viewer. A structure, its trajectory, and its bond file can be opened together.</p>
+        <table>
+          <thead><tr><th>File</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td>LAMMPS data</td><td>Atom styles full, molecular, atomic, and charge. Elements are guessed from the masses.</td></tr>
+            <tr><td>LAMMPS dump</td><td>Text dumps with <code>id</code>, <code>type</code> or <code>element</code>, and positions (<code>x y z</code>, <code>xs ys zs</code>, <code>xu yu zu</code>, or <code>xsu ysu zsu</code>). Works with or without a data file.</td></tr>
+            <tr><td>Bond files</td><td><code>fix reaxff/bonds</code> output, or a <code>dump local</code> file with <code>batom1</code> and <code>batom2</code> columns.</td></tr>
+            <tr><td>XYZ, extended XYZ</td><td>One or many frames. Extended XYZ can carry the box and extra columns.</td></tr>
+            <tr><td>CIF, POSCAR, CONTCAR</td><td>CIF symmetry is applied to fill one unit cell. Check the result for disordered structures.</td></tr>
+            <tr><td>Gaussian cube</td><td>Atoms plus orbital or density surfaces.</td></tr>
+            <tr><td>PDB, MOL, SDF</td><td>Bonds come from the file. In PDB files without them, 3Dmol.js guesses.</td></tr>
+          </tbody>
+        </table>
+        <p>If a LAMMPS file only numbers its atom types, set the elements under Atom types in the Open panel. The limit is 200,000 atoms per frame. Above 20,000 atoms the viewer switches to its fast renderer. Large dumps are read one frame at a time.</p>
+
+        <h2 id="reactions">Bonds and reactions</h2>
+        <p>Under Analyze, choose where bonds come from. With distances, two atoms are bonded when they are closer than the sum of their covalent radii plus a tolerance you can change. This is a geometric guess. It knows nothing about bond order or electronic structure. Metal–metal contacts are not drawn when other elements are present.</p>
+        <p>With distances or a bond file, bonds that formed since the first frame are green and bonds that broke are dashed red. “Find bond changes” reads every frame and lists changes that last at least the number of frames you set, so vibrations are left out. Click a result to jump to that frame, or save the list as CSV. Before you rely on the list, try more than one tolerance and look at the frames yourself.</p>
+
+        <h2 id="color">Color by property</h2>
+        <p>Under Style, atoms can be colored by element, atom type, molecule, charge, or any numeric column in the file, such as velocity, force, or a per-atom compute. The color range stays fixed during playback until you change it. The color legend is included in exports unless you turn it off.</p>
+
+        <h2 id="plots">Measurements and plots</h2>
+        <ul>
+          <li><strong>Distance, angle, dihedral.</strong> Pick atoms by clicking or by ID. In a periodic box, each step uses the nearest periodic image.</li>
+          <li><strong>Measurement over time.</strong> Follows the atoms you picked. Click the plot to jump to a frame.</li>
+          <li><strong>Radial distribution g(r).</strong> Needs a periodic box and reaches at most half of it. Bonded neighbors are counted too. Long trajectories are sampled evenly, up to 100 frames, or 25 above 5,000 atoms.</li>
+          <li><strong>Mean squared displacement.</strong> Averaged over atoms and time origins. Frames should be evenly spaced. Center-of-mass drift is not removed. Without unwrapped coordinates, positions are joined between frames, which fails if an atom moves more than half a box between frames.</li>
+        </ul>
+        <p>Plots label distances in Å and times in timesteps. If your simulation uses other units, relabel them. For published numbers, compare with an established tool.</p>
+
+        <h2 id="export">Export</h2>
+        <p>Export saves PNG, SVG, PDF, GIF, and video. Video and GIF can show a rotation, the trajectory, or both. “Save scene” stores the structure, camera, and settings in a file you can open later. For a dump it keeps the current frame.</p>
+
+        <h2 id="share">Links and embedding</h2>
+        <p>Files on the web can be opened by address if their site allows it, as GitHub and RCSB do. Your browser fetches them directly. The address goes in the link, so anyone with the link can open the same files:</p>
+        <pre><code>https://shihabahmed.com/molecule-viewer/?url=FILE_ADDRESS&amp;traj=DUMP_ADDRESS</code></pre>
+        <p>“Copy embed code” gives an HTML frame for your own page. It is the same link with <code>&amp;embed=1</code>.</p>
+
+        <h2 id="cite">How to cite</h2>
+        <p>If the viewer helped with a figure or an analysis, you can cite it as:</p>
+        <blockquote>Shihab Ahmed. Molecule viewer, version 1.0 beta, 2026. https://shihabahmed.com/molecule-viewer/</blockquote>
+        <p>It is built on <a href="https://3dmol.org/">3Dmol.js</a>, <a href="https://threejs.org/">three.js</a>, and <a href="https://www.rdkit.org/">RDKit</a>. Please cite those too when they matter for your work.</p>
+
+        <h2 id="problems">Report a problem</h2>
+        <p><a href="https://github.com/sahmed73/molecule-viewer/issues/new">Open an issue on GitHub</a> and say what file type you used and what you saw. Do not attach unpublished data, because issues are public.</p>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrapper">
+        <p>© Shihab Ahmed</p>
+      </div>
+    </footer>
+
+    <!-- Visitor counting, shared with the rest of the website -->
+    <script>if (new URLSearchParams(location.search).get('embed') !== '1') document.head.append(Object.assign(document.createElement('script'), {src: '/assets/analytics.js', defer: true}));</script>
+  </body>
+</html>

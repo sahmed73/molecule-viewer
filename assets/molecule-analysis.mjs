@@ -81,7 +81,7 @@ export function parseDump(text) {
   while (i < lines.length) {
     expect('ITEM: TIMESTEP'); const timestep = number(next());
     expect('ITEM: NUMBER OF ATOMS'); const count = number(next());
-    if (!Number.isSafeInteger(count) || count < 1 || count > 20000) throw new Error('Dump frames must contain 1–20,000 atoms.');
+    if (!Number.isSafeInteger(count) || count < 1 || count > 200000) throw new Error('Dump frames must contain 1–200,000 atoms.');
     const header = expect('ITEM: BOX BOUNDS');
     const general = header.includes('abc origin');
     const rows = [next(), next(), next()].map(row => row.split(/\s+/).map(number));
@@ -92,35 +92,45 @@ export function parseDump(text) {
     const cell = general ? {vectors: rows.map(row => row.slice(0,3)), origin: rows.map(row => row[3])} : cellFromBounds(bounds, [xy, xz, yz]);
     fractional(cell, cell.origin);
     const boundary = header.split(/\s+/).filter(word => /^[pfsm]{2}$/.test(word));
-    if (boundary.length !== 3) throw new Error('Dump must specify three boundary flags.');
-    cell.periodic = boundary.map(value => value === 'pp');
+    // Dumps written without boundary flags are read as periodic.
+    if (boundary.length !== 3 && boundary.length) throw new Error('Dump must specify three boundary flags.');
+    cell.periodic = boundary.length ? boundary.map(value => value === 'pp') : [true, true, true];
     const columns = expect('ITEM: ATOMS ').slice(12).trim().split(/\s+/);
     const at = name => columns.indexOf(name);
-    if (at('id') < 0 || at('type') < 0) throw new Error('Dump must include atom id and type.');
+    if (at('id') < 0 || (at('type') < 0 && at('element') < 0)) throw new Error('Dump must include atom id and type (or element).');
     const coords = [['xu','yu','zu'], ['x','y','z'], ['xsu','ysu','zsu'], ['xs','ys','zs']].find(names => names.every(name => at(name) >= 0));
     if (!coords) throw new Error('Dump must include x/y/z, xu/yu/zu, xs/ys/zs, or xsu/ysu/zsu.');
     const scaled = coords[0].startsWith('xs');
     const unwrapped = coords[0] === 'xu' || coords[0] === 'xsu';
     const hasImages = ['ix','iy','iz'].every(name => at(name) >= 0);
+    // Every other numeric column (charge, velocity, force, a compute…) can color the atoms.
+    const extras = columns.map((name, column) => ({name, column})).filter(({name}) => !['id', 'type', 'element', 'ix', 'iy', 'iz', ...coords].includes(name));
     const atoms = [];
     for (let j = 0; j < count; j++) {
       const row = next().split(/\s+/); if (row.length < columns.length) throw new Error('Incomplete atom row in dump.');
-      const id = number(row[at('id')]), type = number(row[at('type')]);
+      const id = number(row[at('id')]), type = at('type') < 0 ? Object.keys(atomicMass).indexOf(elementSymbol(row[at('element')])) + 1 || 119 : number(row[at('type')]);
       if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(type) || type < 1) throw new Error('Invalid atom ID or type in dump.');
       const values = coords.map(name => number(row[at(name)]));
       const position = scaled ? cartesian(cell, values) : values;
       const images = hasImages ? ['ix','iy','iz'].map(name => number(row[at(name)])) : null;
       if (images && images.some(n => !Number.isSafeInteger(n))) throw new Error('Invalid dump image flags.');
       const absolute = unwrapped ? position : images ? position.map((v, k) => v + cell.vectors.reduce((s, vector, n) => s + vector[k] * images[n], 0)) : null;
-      atoms.push({id, type, wrapped: unwrapped ? wrapPosition(cell, position) : position, unwrapped: absolute});
+      atoms.push({id, type, wrapped: unwrapped ? wrapPosition(cell, position) : position, unwrapped: absolute, row});
     }
     atoms.sort((a,b) => a.id-b.id);
     if (new Set(atoms.map(a => a.id)).size !== count) throw new Error('Duplicate atom IDs in dump frame.');
     const signature = atoms.map(a => `${a.id}:${a.type}`).join(',');
     if (reference !== null && reference !== signature) throw new Error('Atom IDs and types must match across dump frames.');
     reference = signature;
-    frames.push({timestep, cell, atoms});
-    if (frames.length > 1000 || frames.length * count > 1000000) throw new Error('Dump is too large: maximum 1,000 frames and 1 million atom positions.');
+    const props = {};
+    for (const {name, column} of extras) {
+      const values = Float64Array.from(atoms, atom => Number(atom.row[column]));
+      if (values.every(Number.isFinite)) props[name] = values;
+    }
+    const elements = at('element') < 0 ? null : atoms.map(atom => atom.row[at('element')]);
+    for (const atom of atoms) delete atom.row;
+    frames.push({timestep, cell, atoms, props, elements});
+    if (frames.length > 1000 || (frames.length > 1 && frames.length * count > 1000000)) throw new Error('Dump is too large: maximum 1,000 frames and 1 million atom positions.');
     while (i < lines.length && !lines[i].trim()) i++;
   }
   if (!frames.length) throw new Error('No frames found in dump.');

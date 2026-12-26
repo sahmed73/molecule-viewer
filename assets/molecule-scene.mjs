@@ -98,3 +98,19 @@ export function lightDirection(azimuth, elevation) {
   const e = elevation * Math.PI / 180;
   return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
 }
+
+// Index of the front-most atom under a point of the canvas (x, y from -1 to 1, y up), using the camera state of the 3Dmol viewer.
+export function atomAt(atoms, state, x, y, radius, visible = () => true) {
+  const [mx, my, mz, zoom, qx, qy, qz, qw] = state.view, P = state.projection;
+  let best = -1, bestDepth = Infinity;
+  atoms.forEach((atom, index) => {
+    if (!visible(atom)) return;
+    const p = [atom.x + mx, atom.y + my, atom.z + mz];
+    const t = scale(cross([qx, qy, qz], p), 2), u = cross([qx, qy, qz], t);
+    const X = p[0] + qw * t[0] + u[0], Y = p[1] + qw * t[1] + u[1], depth = state.cameraZ - (p[2] + qw * t[2] + u[2] + zoom);
+    if (depth <= 0 || depth >= bestDepth) return;
+    const w = state.ortho ? 1 : depth, r = radius(atom);
+    if (((x - (P[0] * X + P[12]) / w) * w / P[0]) ** 2 + ((y - (P[5] * Y + P[13]) / w) * w / P[5]) ** 2 <= r * r) { best = index; bestDepth = depth; }
+  });
+  return best;
+}

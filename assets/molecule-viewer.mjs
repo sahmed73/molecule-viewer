@@ -2,13 +2,18 @@ import {GIFEncoder, quantize, applyPalette} from './gifenc.mjs';
 import {Muxer, ArrayBufferTarget} from './mp4-muxer.mjs';
 import {drawLabelCanvas, labelFonts} from './molecule-labels.mjs';
 import {bondList, preferProjection, projectionLayout, rdkitLayout, cartoonSvg, loadRDKit, rdkitDrawing, structureMolblock} from './molecule-cartoon.mjs?v=4';
-import {moleculeGeometry, lightDirection} from './molecule-scene.mjs';
-import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame, structureFacts, formulaCounts, formulaMass, hillFormula} from './molecule-analysis.mjs?v=6';
+import {moleculeGeometry, lightDirection, atomAt} from './molecule-scene.mjs?v=2';
+import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame, structureFacts, formulaCounts, formulaMass, hillFormula, elementSymbol} from './molecule-analysis.mjs?v=7';
+import {guessBonds, wholeMolecules, fragments, unwrapChain, minimumImage, createBondTracker, pairKey, keyPair, parseBondFile} from './molecule-bonds.mjs?v=1';
+import {parseXyz, parseCif, parsePoscar, parseCube, structure, structureFromFrame, elementFromMass, knownElement, cleanElement, detectFormat, fileAddress, maxAtoms} from './molecule-formats.mjs?v=1';
+import {createRdf, meanSquaredDisplacement, lineChart, toCsv, scaleColor, colorScales, categoryColor} from './molecule-plots.mjs?v=1';
 
 export const animationWidths = [640, 960, 1280, 1920, 2560, 3840];
 export const videoFrameRates = [24, 30, 60];
 export const gifMaxWidth = 1920;
 const gifFrameRate = 12;
+// Above this size the standard renderer is too slow, so the fast one takes over.
+const standardLimit = 20000;
 
 const massElements = [
   [1.008, 'H'], [12.011, 'C'], [14.007, 'N'], [15.999, 'O'],
@@ -86,7 +91,7 @@ export function parseLammps(text) {
       if (mass <= 0) throw new Error(`Invalid mass on ${where}`);
       const symbol = comment.trim().match(/(?:^|\/\s*)(Cl|Br|Si|Na|[HCNOFPSI])(?:\b|\d|[_-])/i)?.[1];
       const closest = massElements.reduce((a, b) => Math.abs(b[0] - mass) < Math.abs(a[0] - mass) ? b : a);
-      masses.set(type, symbol ? symbol[0].toUpperCase() + symbol.slice(1).toLowerCase() : Math.abs(closest[0] - mass) < 0.5 ? closest[1] : 'X');
+      masses.set(type, symbol ? symbol[0].toUpperCase() + symbol.slice(1).toLowerCase() : Math.abs(closest[0] - mass) < 0.5 ? closest[1] : elementFromMass(mass));
     } else if (section === 'Atoms' && /^\d+\s/.test(line)) {
       const layouts = {full: [7, 2, 4], molecular: [6, 2, 3], atomic: [5, 1, 2], charge: [6, 1, 3]};
       const [length, typeAt, xyzAt] = layouts[style];
@@ -108,7 +113,7 @@ export function parseLammps(text) {
   }
 
   if (!atoms.size) throw new Error('No atoms found. Check the Atoms section and atom style.');
-  if (atoms.size > 20000) throw new Error('This viewer supports up to 20,000 atoms per file.');
+  if (atoms.size > maxAtoms) throw new Error(`This viewer supports up to ${maxAtoms.toLocaleString('en-US')} atoms per file.`);
   if (declaredAtoms !== undefined && declaredAtoms !== atoms.size) throw new Error(`Header says ${declaredAtoms} atoms; found ${atoms.size}.`);
   if (declaredBonds !== undefined && declaredBonds !== bonds.length) throw new Error(`Header says ${declaredBonds} bonds; found ${bonds.length}.`);
   for (const [a, b] of bonds) if (!atoms.has(a) || !atoms.has(b) || a === b) throw new Error(`Bond refers to an invalid atom: ${a}–${b}`);
@@ -295,6 +300,11 @@ export async function imagePdf({uri, width, height}) {
 
 if (typeof document !== 'undefined') {
   const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const embedded = params.get('embed') === '1';
+  document.body.classList.toggle('is-embed', embedded);
+  const formedColor = '#1a9850', brokenColor = '#d73027';
+  let autoFast = false;
   const status = $('molecule-status');
   const viewer = window.$3Dmol?.createViewer('molecule-canvas', {backgroundColor: 'white'});
   let hasModel = false;
@@ -318,6 +328,9 @@ if (typeof document !== 'undefined') {
   let cartoonState = {key: '', layout: null, note: '', request: 0};
   let cartoonSourceNote = '';
   let currentMolblock = null;
+  // Bonds: basePairs come from the file; bondPairs are the ones for the current frame, including any that cross the box edge.
+  let basePairs = [], bondPairs = [], bondFile = null, referenceKeys = null, bondChanges = {formed: [], broken: []}, bondEvents = [];
+  let fromDataFile = false, currentStep = null, fragmentIds = null, overlayShapes = [], cubeData = null, cubeShapes = [], chart = null, exportLabels = null;
   const elementColors = new Map();
   const colorPresets = {
     classic: {C: '#909090', H: '#ffffff', O: '#ff0d0d', N: '#3050f8'},
@@ -353,6 +366,7 @@ if (typeof document !== 'undefined') {
   const labelColors = new Map();
   const hiddenLabelElements = new Set();
   let studio = null;
+  let studioKind = '';
   let studioRequest = null;
   let studioDirty = false;
   let lastStudioKey = '';
@@ -414,12 +428,17 @@ if (typeof document !== 'undefined') {
     const count = Number($('molecule-measure').value);
     if (count && measurements.length === count) {
       try {
-        const value = measure(measurements.map(index => { const atom = modelAtoms[index]; return [atom.x, atom.y, atom.z]; }));
+        const value = measure(measuredPoints());
         entries.push({text: `${value.toFixed(3)}${count === 2 ? ' (input units)' : '°'}`, atom: modelAtoms[measurements[count - 1]]});
       } catch { /* Degenerate geometry has no measurement label. */ }
     }
     $('molecule-label-note').hidden = !enabled || eligible.length <= 120;
     return entries;
+  }
+
+  function measuredPoints() {
+    const points = measurements.map(index => { const atom = modelAtoms[index]; return [atom.x, atom.y, atom.z]; });
+    return box?.cell && $('molecule-periodic').checked ? unwrapChain(box.cell, points) : points;
   }
 
   // Label sizes in output pixels; scale is output pixels per CSS pixel.
@@ -441,7 +460,7 @@ if (typeof document !== 'undefined') {
   const screenScale = () => studioOn() ? window.devicePixelRatio || 1 : viewerPixelRatio();
 
   // Labels are drawn at output resolution (sharp on screen and in exports); pixelRatio is the 3Dmol renderer's, which sizes its sprites.
-  function updateAtomLabels(scale = screenScale(), pixelRatio = viewerPixelRatio()) {
+  function updateAtomLabels(scale = exportLabels?.scale ?? screenScale(), pixelRatio = exportLabels?.pixelRatio ?? viewerPixelRatio()) {
     viewer.removeAllLabels();
     const entries = labelEntries();
     const style = labelDrawStyle(scale);
@@ -521,24 +540,50 @@ if (typeof document !== 'undefined') {
   }
 
   function applyStyle(model) {
-    modelAtoms.forEach((atom, index) => { atom.color = atomOverrides.get(index) || elementColors.get(atom.elem); });
-    model.setStyle({}, moleculeStyle($('molecule-style').value, Number($('molecule-atom-size').value), Number($('molecule-bond-radius').value), $('molecule-bond-mode').value, $('molecule-bond-color').value));
+    fragmentIds = null;
+    modelAtoms.forEach((atom, index) => { atom.color = atomColor(atom, index); });
+    // The fast renderer draws everything itself, so 3Dmol only keeps the camera and the atoms.
+    model.setStyle({}, rendererMode() === 'fast' ? {} : moleculeStyle($('molecule-style').value, Number($('molecule-atom-size').value), Number($('molecule-bond-radius').value), $('molecule-bond-mode').value, $('molecule-bond-color').value));
     const hidden = modelAtoms.filter(atom => !visibleAtom(atom)).map(atom => atom.index);
-    if (hidden.length) model.setStyle({index: hidden}, {});
+    if (hidden.length && rendererMode() !== 'fast') model.setStyle({index: hidden}, {});
     syncStudioScene();
+    drawLegend();
     if ($('molecule-label-color-mode').value === 'atom') updateAtomLabels();
     else viewer.render();
     syncCartoon();
   }
 
-  function drawBox() {
-    viewer.removeAllShapes();
+  // Lines drawn on top of the atoms: the box, the measurement, and bonds that formed or broke.
+  function overlayCylinders() {
+    const result = [], position = atom => [atom.x, atom.y, atom.z];
     if (box && $('molecule-box').checked) {
-      const radius = Number($('molecule-box-radius').value);
-      const color = $('molecule-box-color').value;
-      for (const edge of boxEdges(box)) viewer.addCylinder({...edge, radius, color});
+      const radius = Number($('molecule-box-radius').value), color = $('molecule-box-color').value;
+      for (const {start, end} of boxEdges(box)) result.push({start: [start.x, start.y, start.z], end: [end.x, end.y, end.z], radius, color});
     }
-    for (let i = 1; i < measurements.length; i++) viewer.addCylinder({start: modelAtoms[measurements[i-1]], end: modelAtoms[measurements[i]], radius: 0.06, color: '#e19a21'});
+    const points = measuredPoints();
+    for (let i = 1; i < points.length; i++) result.push({start: points[i - 1], end: points[i], radius: 0.06, color: '#e19a21'});
+    if (changesOn()) {
+      const thickness = Number($('molecule-bond-radius').value), kind = $('molecule-style').value;
+      const wide = kind === 'sphere' ? 0.3 : thickness * 1.5;
+      const ends = ([i, j]) => {
+        if (!visibleAtom(modelAtoms[i]) || !visibleAtom(modelAtoms[j])) return null;
+        const a = position(modelAtoms[i]), b = position(modelAtoms[j]);
+        return box?.cell ? unwrapChain(box.cell, [a, b]) : [a, b];
+      };
+      for (const pair of bondChanges.formed) { const e = ends(pair); if (e) result.push({start: e[0], end: e[1], radius: wide, color: formedColor}); }
+      for (const pair of bondChanges.broken) {
+        const e = ends(pair); if (!e) continue;
+        const at = f => e[0].map((x, k) => x + (e[1][k] - x) * f);
+        for (let k = 0; k < 5; k++) result.push({start: at((k + 0.2) / 5), end: at((k + 0.8) / 5), radius: thickness * 0.6, color: brokenColor});
+      }
+    }
+    return result;
+  }
+
+  function drawBox() {
+    for (const shape of overlayShapes) viewer.removeShape(shape);
+    const point = ([x, y, z]) => ({x, y, z});
+    overlayShapes = overlayCylinders().map(({start, end, radius, color}) => viewer.addCylinder({start: point(start), end: point(end), radius, color}));
     syncStudioScene();
     viewer.render();
   }
@@ -586,8 +631,10 @@ if (typeof document !== 'undefined') {
     }
   }
 
+  const rendererMode = () => $('molecule-renderer').value;
+  // True while three.js draws the view, with either the studio or the fast renderer.
   function studioOn() {
-    return !!studio && $('molecule-renderer').value === 'studio';
+    return !!studio && studioKind === rendererMode();
   }
 
   function cameraState() {
@@ -621,15 +668,7 @@ if (typeof document !== 'undefined') {
       kind: $('molecule-style').value, atomSize: Number($('molecule-atom-size').value), bondRadius: Number($('molecule-bond-radius').value),
       bondMode: $('molecule-bond-mode').value, bondColor: $('molecule-bond-color').value,
     }, window.$3Dmol?.GLModel?.vdwRadii || {});
-    if (box && $('molecule-box').checked) {
-      const radius = Number($('molecule-box-radius').value);
-      const color = $('molecule-box-color').value;
-      for (const {start, end} of boxEdges(box)) geometry.cylinders.push({start: [start.x, start.y, start.z], end: [end.x, end.y, end.z], radius, color});
-    }
-    for (let i = 1; i < measurements.length; i++) {
-      const position = atom => [atom.x, atom.y, atom.z];
-      geometry.cylinders.push({start: position(modelAtoms[measurements[i-1]]), end: position(modelAtoms[measurements[i]]), radius: 0.06, color: '#e19a21'});
-    }
+    geometry.cylinders.push(...overlayCylinders());
     studio.setScene(geometry);
     studioDirty = true;
   }
@@ -642,28 +681,38 @@ if (typeof document !== 'undefined') {
   }
 
   async function setRenderer() {
-    const studioMode = $('molecule-renderer').value === 'studio';
-    for (const element of document.querySelectorAll('.molecule-studio-only')) element.hidden = !studioMode;
-    if (studioMode && !studio) {
-      message('Loading the studio renderer…');
+    if (rendererMode() === 'standard' && modelAtoms.length > standardLimit) {
+      $('molecule-renderer').value = 'fast';
+      message(`Structures above ${standardLimit.toLocaleString('en-US')} atoms use the fast renderer.`);
+    }
+    if (cubeData && rendererMode() !== 'standard') {
+      $('molecule-renderer').value = 'standard';
+      message('Orbital surfaces need the standard renderer.');
+    }
+    const mode = rendererMode();
+    for (const element of document.querySelectorAll('.molecule-studio-only')) element.hidden = mode !== 'studio';
+    if (mode !== 'standard' && studioKind !== mode) {
       try {
-        const {createStudio} = await import('./molecule-studio.mjs');
-        studio ??= createStudio($('molecule-canvas'));
+        const create = mode === 'fast' ? (await import('./molecule-fast.mjs?v=1')).createFast : (await import('./molecule-studio.mjs')).createStudio;
+        if (rendererMode() !== mode) return;
+        studio?.dispose();
+        studio = create($('molecule-canvas'));
+        studioKind = mode;
       } catch (error) {
         $('molecule-renderer').value = 'standard';
-        message(`The studio renderer could not load: ${error.message}`, true);
-        return setRenderer();
+        message(`The ${mode} renderer could not load: ${error.message}`, true);
+        if (modelAtoms.length <= standardLimit) return setRenderer();
+        return;
       }
-      message(hasModel ? 'Studio renderer ready.' : 'Load a molecule to begin.');
     }
-    viewer.getCanvas().style.opacity = studioMode ? '0' : '';
+    const drawn = mode !== 'standard';
+    viewer.getCanvas().style.opacity = drawn ? '0' : '';
     // three.js sets an inline display on its canvas, which would override the hidden attribute.
-    if (studio) studio.canvas.style.display = studioMode ? 'block' : 'none';
+    if (studio) studio.canvas.style.display = drawn ? 'block' : 'none';
     applyRenderSettings();
     sizeStudio();
-    syncStudioScene();
-    if (hasModel) updateAtomLabels();
-    if (studioMode && !studioRequest) studioRequest = requestAnimationFrame(studioFrame);
+    if (hasModel) { applyStyle(viewer.getModel()); updateAtomLabels(); }
+    if (drawn && !studioRequest) studioRequest = requestAnimationFrame(studioFrame);
   }
 
   // Renders the WebGL canvas itself at the output size (not an upscaled screen copy), keeps its on-screen size, and scales labels to match.
@@ -682,13 +731,15 @@ if (typeof document !== 'undefined') {
       canvas.style.width = `${cssWidth}px`;
       canvas.style.height = `${cssHeight}px`;
       if (studioOn()) studio.setSize(size.width, size.height, 1);
-      updateAtomLabels(size.width / cssWidth, pixelRatio);
+      exportLabels = {scale: size.width / cssWidth, pixelRatio};
+      updateAtomLabels();
       viewer.setView(view);
       viewer.render();
       if (studioOn()) studio.render(cameraState());
       return await render(studioOn() ? studio.canvas : canvas, size);
     } finally {
       exporting = false;
+      exportLabels = null;
       viewer.resize();
       viewer.setView(view);
       sizeStudio();
@@ -697,9 +748,16 @@ if (typeof document !== 'undefined') {
   }
 
   function renderPng(outputWidth) {
-    return withExportSize(outputWidth, source => {
+    return withExportSize(outputWidth, async (source, size) => {
       const uri = studioOn() ? studio.snapshot().toDataURL('image/png') : viewer.pngURI();
-      return {uri, ...pngDimensions(uri)};
+      const dimensions = pngDimensions(uri);
+      if (!legendInExports()) return {uri, ...dimensions};
+      const image = new Image(); image.src = uri; await image.decode();
+      const canvas = document.createElement('canvas'); canvas.width = dimensions.width; canvas.height = dimensions.height;
+      const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+      paintLegend(context, canvas.width, canvas.height, canvas.width / viewer.getCanvas().clientWidth);
+      const combined = canvas.toDataURL('image/png');
+      return {uri: combined, ...pngDimensions(combined)};
     });
   }
 
@@ -723,13 +781,14 @@ if (typeof document !== 'undefined') {
     const duration = Number($('molecule-animation-duration').value);
     const width = Number($('molecule-animation-width').value);
     const fps = Number($('molecule-animation-fps').value);
+    const content = frameCount() > 1 ? $('molecule-animation-content').value : 'rotation';
     if ([$('molecule-animation-from'), $('molecule-animation-to'), $('molecule-animation-duration')].some(input => !input.value.trim()) ||
         ![from, to].every(angle => Number.isFinite(angle) && angle >= -720 && angle <= 720) ||
-        !['one-way', 'oscillate'].includes(motion) || !Number.isFinite(duration) || duration < 1 || duration > 15 ||
+        !['one-way', 'oscillate'].includes(motion) || !Number.isFinite(duration) || duration < 1 || duration > 60 ||
         !animationWidths.includes(width) || !videoFrameRates.includes(fps)) {
-      throw new Error('Choose angles from −720° to 720°, a duration of 1–15 seconds, and a valid width and frame rate.');
+      throw new Error('Choose angles from −720° to 720°, a duration of 1–60 seconds, and a valid width and frame rate.');
     }
-    return {from, to, motion, duration, width, fps};
+    return {from: content === 'trajectory' ? 0 : from, to: content === 'trajectory' ? 0 : to, motion, duration, width, fps, frames: content === 'rotation' ? 0 : frameCount()};
   }
 
   function animationCanvas(source, size, readPixels) {
@@ -754,7 +813,12 @@ if (typeof document !== 'undefined') {
     return null;
   }
 
-  function animationFrame(view, angle, output) {
+  async function animationFrame(view, progress, settings, output) {
+    if (settings.frames) {
+      const index = Math.round(progress * (settings.frames - 1));
+      if (index !== displayedFrame && !await setFrame(index)) throw new Error('A trajectory frame could not be read.');
+    }
+    const angle = animationAngle(progress, settings);
     viewer.setView(view);
     viewer.rotate(-angle, 'vy');
     viewer.render();
@@ -763,19 +827,22 @@ if (typeof document !== 'undefined') {
       output.context.fillStyle = $('molecule-background').value;
       output.context.fillRect(0, 0, output.canvas.width, output.canvas.height);
       output.context.drawImage(output.source, 0, 0, output.canvas.width, output.canvas.height);
+      if (legendInExports()) paintLegend(output.context, output.canvas.width, output.canvas.height, output.canvas.width / viewer.getCanvas().clientWidth);
     }
   }
 
-  function renderPreview(view, settings) {
-    animationFrame(view, animationAngle(0, settings));
+  async function renderPreview(view, settings) {
+    await animationFrame(view, 0, settings);
     return new Promise((resolve, reject) => {
       let started, frameId;
-      cancelPreview = () => { cancelAnimationFrame(frameId); resolve(false); };
-      const frame = now => {
+      let stopped = false;
+      cancelPreview = () => { stopped = true; cancelAnimationFrame(frameId); resolve(false); };
+      const frame = async now => {
         try {
           if (started === undefined) started = now;
           const progress = Math.min((now - started) / (settings.duration * 1000), 1);
-          animationFrame(view, animationAngle(progress, settings));
+          await animationFrame(view, progress, settings);
+          if (stopped) return;
           if (progress < 1) frameId = requestAnimationFrame(frame);
           else resolve(true);
         } catch (error) { reject(error); }
@@ -789,7 +856,7 @@ if (typeof document !== 'undefined') {
     const gif = GIFEncoder();
     const frames = Math.round(duration * gifFrameRate);
     for (let index = 0; index < frames; index++) {
-      animationFrame(view, animationAngle(index / (frames - 1), settings), output);
+      await animationFrame(view, index / (frames - 1), settings, output);
       const rgba = output.context.getImageData(0, 0, output.canvas.width, output.canvas.height).data;
       const palette = quantize(rgba, 256);
       const pixels = applyPalette(rgba, palette);
@@ -816,7 +883,7 @@ if (typeof document !== 'undefined') {
     try {
       for (let index = 0; index < frames; index++) {
         if (failure) throw failure;
-        animationFrame(view, animationAngle(index / (frames - 1), settings), output);
+        await animationFrame(view, index / (frames - 1), settings, output);
         const frame = new VideoFrame(output.canvas, {timestamp: Math.round(index * 1e6 / fps), duration: Math.round(1e6 / fps)});
         encoder.encode(frame, {keyFrame: index % (2 * fps) === 0});
         frame.close();
@@ -838,7 +905,7 @@ if (typeof document !== 'undefined') {
   // Fallback for browsers without WebCodecs: records in real time, so very large frames may play back unevenly.
   async function recordVideo(view, settings, output) {
     const {duration, fps} = settings;
-    animationFrame(view, animationAngle(0, settings), output);
+    await animationFrame(view, 0, settings, output);
     const stream = output.canvas.captureStream(fps);
     try {
       const recorder = new MediaRecorder(stream, {mimeType: videoFormat[0], videoBitsPerSecond: videoBitrate(output.canvas.width, output.canvas.height, fps)});
@@ -849,12 +916,12 @@ if (typeof document !== 'undefined') {
         recorder.onstop = () => resolve(new Blob(chunks, {type: videoFormat[0]}));
         recorder.start();
         let started;
-        const frame = now => {
+        const frame = async now => {
           if (recorder.state === 'inactive') return;
           try {
             if (started === undefined) started = now;
             const progress = Math.min((now - started) / (duration * 1000), 1);
-            animationFrame(view, animationAngle(progress, settings), output);
+            await animationFrame(view, progress, settings, output);
             if (progress < 1) requestAnimationFrame(frame);
             else setTimeout(() => recorder.stop(), 50);
           } catch (error) { recorder.stop(); reject(error); }
@@ -885,7 +952,7 @@ if (typeof document !== 'undefined') {
     let text = count ? `Select ${count} atoms (${measurements.length}/${count}).` : 'Click an atom or enter an ID to inspect it.';
     if (count && measurements.length === count) {
       try {
-        const value = measure(measurements.map(index => { const a = modelAtoms[index]; return [a.x, a.y, a.z]; }));
+        const value = measure(measuredPoints());
         text = `${['', '', 'Distance', 'Angle', 'Dihedral'][count]}: ${value.toFixed(3)} ${count === 2 ? '(input units)' : '°'}`;
       } catch (error) { text = error.message; }
     }
@@ -914,44 +981,337 @@ if (typeof document !== 'undefined') {
   }
 
   const frameCount = () => indexedDump ? indexedDump.offsets.length : trajectory.length;
+  const readFrame = (index, source = indexedDump) => source ? readDumpFrame(source.file, source.offsets, index) : trajectory[index];
+  // Jmol colors for metals that 3Dmol leaves in its “unknown” pink.
+  const metalColors = {Al: 0xbfa6a6, Sc: 0xe6e6e6, V: 0xa6a6ab, Co: 0xf090a0, Ga: 0xc28f8f, Ge: 0x668f8f, As: 0xbd80e3, Se: 0xffa100, Y: 0x94ffff, Zr: 0x94e0e0, Nb: 0x73c2c9, Mo: 0x54b5b5, Ru: 0x248f8f, Rh: 0x0a7d8c, Pd: 0x006985, Cd: 0xffd98f, In: 0xa67573, Sn: 0x668080, Sb: 0x9e63b5, Te: 0xd47a00, La: 0x70d4ff, Ce: 0xffffc7, Hf: 0x4dc2ff, Ta: 0x4da6ff, W: 0x2194d6, Re: 0x267dab, Os: 0x266696, Ir: 0x175487, Pt: 0xd0d0e0, Hg: 0xb8b8d0, Pb: 0x575961, Bi: 0x9e4fb5, U: 0x008fff};
+  const defaultColor = elem => colorHex(window.$3Dmol?.elementColors?.defaultColors?.[elementSymbol(elem)] ?? metalColors[elementSymbol(elem)] ?? 0xff1493);
+  // 3Dmol fits the height only, so a view that is taller than wide needs to step back.
+  const portraitZoom = () => { const {clientWidth, clientHeight} = $('molecule-canvas'); return Math.min(1, clientWidth / clientHeight || 1); };
+  // Fits the box and atoms, or only the atoms when they fill a small part of a large box.
+  function fitView() {
+    const span = points => Math.max(...[0, 1, 2].map(k => { let low = Infinity, high = -Infinity; for (const p of points) { low = Math.min(low, p[k]); high = Math.max(high, p[k]); } return high - low; }));
+    const small = box && span(modelAtoms.map(a => [a.x, a.y, a.z])) < 0.4 * span(boxEdges(box).map(({start}) => [start.x, start.y, start.z]));
+    if (small) { viewer.zoomTo({index: modelAtoms.map((_, index) => index)}); viewer.zoom(0.85 * portraitZoom()); } else { viewer.zoomTo(); viewer.zoom(portraitZoom()); }
+  }
+
+  // Bonds of one frame, as [i, j, order]. Positions may be wrapped; distances use the nearest periodic image.
+  function pairsFor(positions, cell, step) {
+    const mode = $('molecule-bonds').value;
+    if (mode === 'distance') {
+      const orders = new Map(basePairs.map(([i, j, order]) => [pairKey(i, j), order]));
+      return guessBonds(modelAtoms.map(atom => elementSymbol(atom.elem)), positions, cell, Number($('molecule-bond-tolerance').value)).map(([i, j]) => [i, j, orders.get(pairKey(i, j)) ?? 1]);
+    }
+    if (mode === 'bondfile' && bondFile) {
+      const listed = bondFile.steps.get(step ?? [...bondFile.steps.keys()][0]);
+      if (!listed) throw new Error(`the bond file has no bonds for step ${step}.`);
+      const at = new Map(modelAtoms.map((atom, index) => [atom.serial, index]));
+      return listed.map(([a, b]) => { const i = at.get(a), j = at.get(b); if (i === undefined || j === undefined) throw new Error('the bond file has atom IDs that are not in this structure.'); return [i, j, 1]; });
+    }
+    return basePairs;
+  }
+
+  // Puts one frame on screen: its bonds, then the chosen coordinates. Bonds that would cross the whole box are not drawn.
+  function placeAtoms({cell, wrapped, unwrapped, step}) {
+    bondPairs = pairsFor(wrapped, cell, step);
+    const positions = $('molecule-wrap').value === 'wrapped' ? wrapped : unwrapped || wholeMolecules(wrapped, bondPairs, cell);
+    modelAtoms.forEach((atom, index) => { [atom.x, atom.y, atom.z] = positions[index]; atom.bonds = []; atom.bondOrder = []; });
+    for (const [i, j, order] of bondPairs) {
+      if (cell) {
+        const d = [0, 1, 2].map(k => positions[j][k] - positions[i][k]), nearest = minimumImage(cell, d);
+        if (Math.hypot(...d) - Math.hypot(...nearest) > 0.05) continue;
+      }
+      modelAtoms[i].bonds.push(j); modelAtoms[i].bondOrder.push(order);
+      modelAtoms[j].bonds.push(i); modelAtoms[j].bondOrder.push(order);
+    }
+  }
+
+  function currentFacts() {
+    const atoms = modelAtoms.map(atom => ({elem: atom.elem, bonds: []}));
+    for (const [i, j] of bondPairs) { atoms[i].bonds.push(j); atoms[j].bonds.push(i); }
+    return structureFacts(atoms);
+  }
+
+  // A frame's atoms in the order of the loaded structure.
+  function frameRows(frame) {
+    const rows = new Map(frame.atoms.map((atom, row) => [atom.id, row]));
+    if (rows.size !== modelAtoms.length) throw new Error('Dump atom IDs and types must match the loaded structure in every frame.');
+    return modelAtoms.map(atom => {
+      const row = rows.get(atom.serial);
+      if (row === undefined || frame.atoms[row].type !== atom.lammpsType) throw new Error('Dump atom IDs and types must match the loaded structure in every frame.');
+      return row;
+    });
+  }
+  const keysOf = pairs => new Set(pairs.map(([i, j]) => pairKey(i, j)));
+  const reactive = () => $('molecule-bonds').value !== 'file';
+  const changesOn = () => reactive() && frameCount() > 1 && $('molecule-bond-changes').checked;
+  function resetReference() { referenceKeys = null; bondChanges = {formed: [], broken: []}; }
+
   async function setFrame(index) {
     const request = ++frameRequest, source = indexedDump;
     try {
-    const frame = source ? await readDumpFrame(source.file, source.offsets, index) : trajectory[index];
-    if (request !== frameRequest || source !== indexedDump || !frame) return;
-    const ids = new Map(modelAtoms.map(atom => [atom.serial, atom.lammpsType]));
-    if (frame.atoms.length !== ids.size || frame.atoms.some(atom => ids.get(atom.id) !== atom.type)) throw new Error('Dump atom IDs and types must match the loaded structure in every frame.');
-    const hasUnwrapped = frame.atoms.every(atom => atom.unwrapped);
-    $('molecule-wrap').options[0].disabled = !hasUnwrapped;
-    if (!hasUnwrapped && $('molecule-wrap').value === 'unwrapped') { $('molecule-wrap').value = 'wrapped'; message('This frame has no unwrapped coordinates; showing wrapped positions.'); }
-    const positions = new Map(frame.atoms.map(atom => [atom.id, atom]));
-    const mode = $('molecule-wrap').value;
-    for (const atom of modelAtoms) {
-      const position = positions.get(atom.serial)[mode];
-      [atom.x, atom.y, atom.z] = position;
+      const frame = await readFrame(index, source);
+      if (request !== frameRequest || source !== indexedDump || !frame) return false;
+      const rows = frameRows(frame), wrapped = rows.map(row => frame.atoms[row].wrapped);
+      if (changesOn() && !referenceKeys) {
+        const first = index === 0 ? frame : await readFrame(0, source);
+        if (request !== frameRequest || source !== indexedDump) return false;
+        const firstRows = frameRows(first);
+        referenceKeys = keysOf(pairsFor(firstRows.map(row => first.atoms[row].wrapped), first.cell, first.timestep));
+      }
+      placeAtoms({cell: frame.cell, wrapped, unwrapped: frame.atoms.every(atom => atom.unwrapped) ? rows.map(row => frame.atoms[row].unwrapped) : null, step: frame.timestep});
+      if (changesOn()) {
+        const now = keysOf(bondPairs);
+        bondChanges = {formed: [...now].filter(key => !referenceKeys.has(key)).map(keyPair), broken: [...referenceKeys].filter(key => !now.has(key)).map(keyPair)};
+      } else bondChanges = {formed: [], broken: []};
+      const props = Object.entries(frame.props || {});
+      modelAtoms.forEach((atom, i) => { atom.props = Object.fromEntries(props.map(([name, values]) => [name, values[rows[i]]])); });
+      box = frame.cell ? {cell: frame.cell} : null;
+      structureVersion++;
+      displayedFrame = index;
+      currentStep = frame.timestep;
+      $('molecule-frame').value = index;
+      const {formed, broken} = bondChanges;
+      $('molecule-frame-value').textContent = `${index + 1} / ${frameCount()} · step ${frame.timestep}`;
+      $('molecule-change-count').textContent = changesOn() ? `${formed.length} formed · ${broken.length} broken` : '';
+      applyStyle(viewer.getModel()); updateMeasurement(); moveChartMarker();
+      return true;
+    } catch (error) {
+      if (request === frameRequest) { stopTrajectory(); $('molecule-frame').value = displayedFrame; message(`Could not show frame ${index + 1}: ${error.message}`, true); }
+      return false;
     }
-    box = {cell: frame.cell};
-    structureVersion++;
-    displayedFrame = index;
-    $('molecule-frame').value = index;
-    $('molecule-frame-value').textContent = `${index + 1} / ${frameCount()} · step ${frame.timestep}`;
-    applyStyle(viewer.getModel()); drawBox(); updateAtomLabels(); updateMeasurement();
-    } catch (error) { if (request === frameRequest) { stopTrajectory(); $('molecule-frame').value = displayedFrame; message(`Could not read frame ${index + 1}: ${error.message}`, true); } }
+  }
+
+  // Applies a change of bond rule, coordinates, or elements to whatever is on screen.
+  function refreshStructure() {
+    if (!hasModel) return;
+    resetReference(); bondEvents = []; showBondEvents();
+    if (frameCount()) return setFrame(displayedFrame);
+    try {
+      const cell = box?.cell || null;
+      placeAtoms({cell, wrapped: modelAtoms.map(a => a.wrapped || [a.x, a.y, a.z]), unwrapped: modelAtoms.every(a => a.unwrapped) ? modelAtoms.map(a => a.unwrapped) : null, step: null});
+      structureVersion++;
+      applyStyle(viewer.getModel()); updateMeasurement(); showFacts(currentFacts());
+    } catch (error) { message(`Could not update the bonds: ${error.message}`, true); }
+  }
+
+  function showPlayback(count) {
+    $('molecule-frame').max = count - 1;
+    $('molecule-playback').hidden = count < 2;
+    $('molecule-box-controls').hidden = !(box || trajectory[0]?.cell || indexedDump);
+    for (const id of ['molecule-animation-content-row']) $(id).hidden = count < 2;
+    if (count < 2) $('molecule-animation-content').value = 'rotation';
+    updateAnalysis();
   }
 
   function loadTrajectory(frames) {
-    if (!hasModel || !modelAtoms.every(a => Number.isSafeInteger(a.serial) && a.lammpsType != null)) throw new Error('Load the matching LAMMPS data structure first.');
-    const ids = new Map(modelAtoms.map(atom => [atom.serial, atom.lammpsType]));
-    if (frames[0].atoms.length !== ids.size || frames[0].atoms.some(atom => ids.get(atom.id) !== atom.type)) throw new Error('Dump atom IDs and types must match the loaded structure.');
-    indexedDump = null; trajectory = frames;
-    const unwrappedAvailable = frames.every(frame => frame.atoms.every(atom => atom.unwrapped));
-    $('molecule-wrap').options[0].disabled = !unwrappedAvailable;
-    if (!unwrappedAvailable) $('molecule-wrap').value = 'wrapped';
-    $('molecule-frame').max = frames.length - 1;
-    $('molecule-trajectory-playback').hidden = false;
-    $('molecule-box-controls').hidden = false;
-    setFrame(0);
-    message(`Loaded ${frames.length} frames. ${unwrappedAvailable ? '' : 'Unwrapped coordinates unavailable; include image flags or unwrapped coordinates in the dump.'}`);
+    if (!hasModel || !modelAtoms.every(a => Number.isSafeInteger(a.serial) && a.lammpsType != null)) throw new Error('Load the matching structure first.');
+    indexedDump = null; trajectory = frames; frameRows(frames[0]);
+    resetReference(); displayedFrame = 0;
+    showPlayback(frames.length);
+    return setFrame(0).then(() => { updateColorOptions(); });
+  }
+
+  // Everything tied to the previous structure is cleared before a new one loads.
+  function resetStructureTools() {
+    basePairs = []; bondPairs = []; bondFile = null; bondEvents = []; cubeData = null; chart = null; fromDataFile = false; currentStep = null; displayedFrame = 0;
+    resetReference();
+    $('molecule-bonds').querySelector('option[value="bondfile"]').disabled = true;
+    $('molecule-playback').hidden = true; $('molecule-animation-content-row').hidden = true; $('molecule-animation-content').value = 'rotation';
+    $('molecule-cube-controls').hidden = true; $('molecule-type-elements').hidden = true;
+    $('molecule-color-by').value = 'element'; syncColorControls();
+    showBondEvents(); showChart(); updateAnalysis();
+  }
+
+  // Elements for LAMMPS atom types, for files that only number them.
+  function updateTypeElements() {
+    const types = new Map(); for (const atom of modelAtoms) if (atom.lammpsType != null && !types.has(atom.lammpsType)) types.set(atom.lammpsType, atom.elem);
+    const panel = $('molecule-type-elements'); panel.hidden = !types.size || $('molecule-file-kind').value !== 'lammps';
+    panel.open = [...types.values()].includes('X');
+    $('molecule-type-list').replaceChildren(...[...types].sort((a, b) => a[0] - b[0]).map(([type, elem]) => {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'text'; input.maxLength = 2; input.value = elem === 'X' ? '' : elementSymbol(elem); input.placeholder = '?'; input.setAttribute('aria-label', `Element for atom type ${type}`);
+      input.addEventListener('change', () => {
+        const symbol = elementSymbol(input.value.trim());
+        if (symbol && !knownElement(symbol)) { message(`“${input.value}” is not an element symbol.`, true); return; }
+        input.value = symbol;
+        for (const atom of modelAtoms) if (atom.lammpsType === type) atom.elem = symbol || 'X';
+        if (!elementColors.has(symbol || 'X')) elementColors.set(symbol || 'X', defaultColor(symbol || 'X'));
+        showElementColors(); showLabelColors(); updateGroups(); refreshStructure(); showFacts(currentFacts());
+      });
+      label.append(`Type ${type}`, input);
+      return label;
+    }));
+  }
+
+  // Coloring by element, category, or any numeric column.
+  const categorical = {type: atom => atom.lammpsType, molecule: atom => atom.moleculeId, fragment: (atom, index) => { fragmentIds ??= fragments(modelAtoms.length, bondPairs); return fragmentIds[index]; }};
+  const colorValue = atom => { const mode = $('molecule-color-by').value; return mode === 'charge' ? atom.charge : atom.props?.[mode.slice(5)]; };
+  const numericColor = () => { const mode = $('molecule-color-by').value; return mode === 'charge' || mode.startsWith('prop:'); };
+  function atomColor(atom, index) {
+    const override = atomOverrides.get(index); if (override) return override;
+    const mode = $('molecule-color-by').value;
+    if (categorical[mode]) { const value = categorical[mode](atom, index); return value == null ? '#909090' : categoryColor(value); }
+    if (numericColor()) {
+      const value = colorValue(atom); if (!Number.isFinite(value)) return '#909090';
+      const low = Number($('molecule-color-min').value), high = Number($('molecule-color-max').value);
+      return scaleColor($('molecule-color-scale').value, high > low ? (value - low) / (high - low) : 0.5);
+    }
+    return elementColors.get(atom.elem) || '#909090';
+  }
+  function updateColorOptions() {
+    const select = $('molecule-color-by'), previous = select.value, options = [['element', 'Element']];
+    if (modelAtoms.some(a => a.lammpsType != null) && $('molecule-file-kind').value === 'lammps') options.push(['type', 'Atom type']);
+    if (modelAtoms.some(a => a.moleculeId != null)) options.push(['molecule', 'Molecule ID']);
+    options.push(['fragment', 'Connected molecule']);
+    if (modelAtoms.length && modelAtoms.every(a => Number.isFinite(a.charge))) options.push(['charge', 'Charge']);
+    for (const name of Object.keys(modelAtoms[0]?.props || {})) options.push([`prop:${name}`, `Column: ${name}`]);
+    select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+    select.value = options.some(([value]) => value === previous) ? previous : 'element';
+    syncColorControls();
+  }
+  function syncColorControls() { $('molecule-color-range').hidden = !numericColor(); }
+  function fitColorRange() {
+    let low = Infinity, high = -Infinity;
+    for (const atom of modelAtoms) { const v = colorValue(atom); if (Number.isFinite(v)) { low = Math.min(low, v); high = Math.max(high, v); } }
+    if (!(high >= low)) return;
+    if (low < 0 && high > 0) { high = Math.max(high, -low); low = -high; $('molecule-color-scale').value = 'coolwarm'; } else $('molecule-color-scale').value = 'viridis';
+    $('molecule-color-min').value = Number(low.toPrecision(4)); $('molecule-color-max').value = Number(high.toPrecision(4));
+  }
+
+  // The legend is painted on its own canvas on screen and again, larger, into exports.
+  const legendNeeded = () => hasModel && viewMode() === '3d' && (numericColor() || (changesOn() && bondPairs.length > 0));
+  const legendInExports = () => legendNeeded() && $('molecule-legend-export').checked;
+  function paintLegend(context, width, height, scale) {
+    context.save(); context.scale(scale, scale); width /= scale; height /= scale;
+    context.font = '13px Arial, Helvetica, sans-serif'; context.textBaseline = 'middle';
+    let y = height - 16;
+    const text = (value, x, at) => { context.lineWidth = 3; context.strokeStyle = '#ffffffcc'; context.strokeText(value, x, at); context.fillStyle = '#1f1f1f'; context.fillText(value, x, at); };
+    if (numericColor()) {
+      const w = Math.min(180, width - 32), name = $('molecule-color-by').selectedOptions[0]?.textContent.replace(/^Column: /, '') || '';
+      const stops = colorScales[$('molecule-color-scale').value], gradient = context.createLinearGradient(16, 0, 16 + w, 0);
+      stops.forEach((color, i) => gradient.addColorStop(i / (stops.length - 1), color));
+      context.textAlign = 'left'; text($('molecule-color-min').value, 16, y); context.textAlign = 'right'; text($('molecule-color-max').value, 16 + w, y);
+      context.fillStyle = gradient; context.fillRect(16, y - 24, w, 12); context.strokeStyle = '#1f1f1f'; context.lineWidth = 0.75; context.strokeRect(16, y - 24, w, 12);
+      context.textAlign = 'left'; text(name, 16, y - 36); y -= 62;
+    }
+    if (changesOn() && bondPairs.length) for (const [label, color, dash] of [['Bond broken', brokenColor, [5, 4]], ['Bond formed', formedColor, []]]) {
+      context.strokeStyle = color; context.lineWidth = 4; context.setLineDash(dash); context.beginPath(); context.moveTo(16, y); context.lineTo(42, y); context.stroke(); context.setLineDash([]);
+      context.textAlign = 'left'; text(label, 50, y); y -= 20;
+    }
+    context.restore();
+  }
+  function drawLegend() {
+    const canvas = $('molecule-legend'), on = legendNeeded(); canvas.hidden = !on; if (!on) return;
+    const ratio = window.devicePixelRatio || 1, {clientWidth, clientHeight} = $('molecule-canvas');
+    canvas.width = Math.round(clientWidth * ratio); canvas.height = Math.round(clientHeight * ratio);
+    paintLegend(canvas.getContext('2d'), canvas.width, canvas.height, ratio);
+  }
+
+  // Orbital and density surfaces from cube files.
+  function drawCube() {
+    for (const shape of cubeShapes) viewer.removeShape(shape);
+    cubeShapes = [];
+    if (!cubeData) return;
+    const level = Number($('molecule-cube-level').value) * cubeData.largest, opacity = Number($('molecule-cube-opacity').value);
+    $('molecule-cube-level-value').textContent = level.toPrecision(2); $('molecule-cube-opacity-value').textContent = `${Math.round(opacity * 100)}%`;
+    cubeShapes.push(viewer.addIsosurface(cubeData.volume, {isoval: level, color: $('molecule-cube-positive').value, opacity}));
+    if (cubeData.negative) cubeShapes.push(viewer.addIsosurface(cubeData.volume, {isoval: -level, color: $('molecule-cube-negative').value, opacity}));
+    viewer.render();
+  }
+
+  // Analysis panel: which tools apply, plots, and the list of bond changes.
+  function updateGroups() {
+    const elements = [...new Set(modelAtoms.map(a => elementSymbol(a.elem)))].sort(), types = [...new Set(modelAtoms.map(a => a.lammpsType).filter(v => v != null))].sort((a, b) => a - b);
+    for (const id of ['molecule-group-a', 'molecule-group-b']) {
+      const select = $(id), previous = select.value;
+      select.replaceChildren(new Option('All atoms', ''), ...elements.map(e => new Option(e, `e:${e}`)), ...($('molecule-file-kind').value === 'lammps' ? types.map(n => new Option(`Type ${n}`, `t:${n}`)) : []));
+      if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    }
+  }
+  const groupMask = id => { const value = $(id).value; return modelAtoms.map(a => !value || (value[0] === 'e' ? elementSymbol(a.elem) === value.slice(2) : String(a.lammpsType) === value.slice(2)) ? 1 : 0); };
+  function updateAnalysis() {
+    const kind = $('molecule-plot-kind').value;
+    $('molecule-plot-groups').hidden = kind === 'time'; $('molecule-group-b-row').hidden = kind !== 'rdf'; $('molecule-rdf-row').hidden = kind !== 'rdf';
+    $('molecule-bond-tolerance-row').hidden = $('molecule-bonds').value !== 'distance';
+    $('molecule-reactions').hidden = frameCount() < 2;
+    $('molecule-plots').hidden = !(frameCount() > 1 || box?.cell);
+  }
+  async function eachFrame(indices, what, visit) {
+    const current = loadId; stopTrajectory();
+    for (const [done, index] of indices.entries()) {
+      const frame = await readFrame(index);
+      if (current !== loadId) throw new Error('Cancelled because another structure was opened.');
+      visit(frame, frameRows(frame), index);
+      if (done % 10 === 0) { message(`${what}: ${Math.round((done + 1) / indices.length * 100)}%…`); await new Promise(resolve => setTimeout(resolve, 0)); }
+    }
+  }
+  const spread = (count, most) => { const stride = Math.max(1, Math.ceil(count / most)); return Array.from({length: Math.ceil(count / stride)}, (_, i) => i * stride); };
+
+  async function makeChart() {
+    const kind = $('molecule-plot-kind').value, count = frameCount();
+    if (kind === 'time') {
+      const size = Number($('molecule-measure').value);
+      if (!size || measurements.length !== size) throw new Error('First measure a distance, angle, or dihedral above; the plot follows those atoms.');
+      if (count < 2) throw new Error('This plot needs a trajectory.');
+      const points = [], picked = [...measurements];
+      await eachFrame(spread(count, 5000), 'Measuring', (frame, rows) => {
+        const at = picked.map(i => frame.atoms[rows[i]].unwrapped || frame.atoms[rows[i]].wrapped);
+        points.push([frame.timestep, measure(frame.cell && $('molecule-periodic').checked ? unwrapChain(frame.cell, at) : at)]);
+      });
+      return {points, name: ['', '', 'distance', 'angle', 'dihedral'][size], xLabel: 'Timestep', yLabel: ['', '', 'Distance (Å)', 'Angle (°)', 'Dihedral (°)'][size], time: true, note: `Atoms ${picked.map(i => modelAtoms[i].serial ?? i + 1).join(', ')}`};
+    }
+    if (kind === 'rdf') {
+      const text = $('molecule-rdf-max').value.trim(), rMax = text ? Number(text) : null;
+      if (text && !(rMax > 0)) throw new Error('Enter a largest distance above zero, or leave it empty.');
+      const rdf = createRdf(groupMask('molecule-group-a'), groupMask('molecule-group-b'), {rMax});
+      if (count) await eachFrame(spread(count, modelAtoms.length > 5000 ? 25 : 100), 'Computing g(r)', (frame, rows) => rdf.add(rows.map(row => frame.atoms[row].wrapped), frame.cell));
+      else rdf.add(modelAtoms.map(a => a.wrapped || [a.x, a.y, a.z]), box?.cell);
+      const names = ['molecule-group-a', 'molecule-group-b'].map(id => $(id).selectedOptions[0].textContent);
+      return {points: rdf.result(), name: 'rdf', xLabel: 'Distance (Å)', yLabel: 'g(r)', zeroY: true, reference: 1, note: `${names.join(' – ')}, averaged over ${rdf.frames} frame${rdf.frames === 1 ? '' : 's'}`};
+    }
+    if (count < 3) throw new Error('MSD needs a trajectory with at least three frames.');
+    const mask = groupMask('molecule-group-a'), chosen = mask.flatMap((x, i) => x ? [i] : []);
+    if (!chosen.length) throw new Error('Choose a group with atoms.');
+    const stride = Math.max(1, Math.ceil(count / Math.min(400, Math.sqrt(2e9 / chosen.length)))), kept = [], times = []; let last = null, joined = null, usesFile = true;
+    // Every frame is read even when only some are kept, so joining positions across the box edge stays reliable.
+    await eachFrame(Array.from({length: count}, (_, i) => i), 'Computing MSD', (frame, rows, index) => {
+      const atoms = chosen.map(i => frame.atoms[rows[i]]);
+      let now;
+      if (atoms.every(atom => atom.unwrapped)) now = atoms.map(atom => atom.unwrapped);
+      else {
+        usesFile = false; const wrapped = atoms.map(atom => atom.wrapped);
+        joined = last ? wrapped.map((p, i) => { const d = minimumImage(frame.cell, p.map((x, k) => x - last[i][k])); return joined[i].map((x, k) => x + d[k]); }) : wrapped;
+        last = wrapped; now = joined;
+      }
+      if (index % stride === 0) { kept.push(now); times.push(frame.timestep); }
+    });
+    return {points: meanSquaredDisplacement(kept, times), name: 'msd', xLabel: 'Lag (timesteps)', yLabel: 'MSD (Å²)', zeroY: true, note: `${$('molecule-group-a').selectedOptions[0].textContent}, averaged over atoms and time origins${usesFile ? '' : '; positions joined across the box edge between frames'}`};
+  }
+  function showChart() {
+    const holder = $('molecule-chart'); holder.hidden = !chart; $('molecule-chart-actions').hidden = !chart; $('molecule-chart-note').textContent = chart?.note || '';
+    if (!chart) return holder.replaceChildren();
+    const drawn = lineChart(chart.points, {...chart, marker: chart.time ? currentStep : null}); chart.svg = drawn.svg; chart.frameAt = drawn.frameAt;
+    holder.innerHTML = drawn.svg; holder.classList.toggle('is-time', !!chart.time);
+  }
+  function moveChartMarker() { if (chart?.time) showChart(); }
+
+  function showBondEvents() {
+    const name = i => `${elementSymbol(modelAtoms[i]?.elem)}${modelAtoms[i]?.serial ?? i + 1}`;
+    $('molecule-event-list').replaceChildren(...bondEvents.slice(0, 200).map(event => {
+      const item = document.createElement('li'), button = document.createElement('button');
+      button.type = 'button'; button.className = event.type; button.textContent = `Frame ${event.frame + 1}: ${name(event.i)}–${name(event.j)} ${event.type}`;
+      button.addEventListener('click', () => { stopTrajectory(); setFrame(event.frame); });
+      item.append(button); return item;
+    }));
+    $('molecule-events-save').hidden = !bondEvents.length;
+  }
+  async function findBondChanges() {
+    if (!reactive()) throw new Error('Bonds are fixed. Set Bonds to “From distances” or load a bond file first.');
+    const persist = Math.max(1, Math.round(Number($('molecule-event-persist').value)) || 1), tracker = createBondTracker(persist);
+    await eachFrame(Array.from({length: frameCount()}, (_, i) => i), 'Looking for bond changes', (frame, rows, index) =>
+      tracker.add(keysOf(pairsFor(rows.map(row => frame.atoms[row].wrapped), frame.cell, frame.timestep)), {frame: index, timestep: frame.timestep}));
+    bondEvents = tracker.events; showBondEvents();
+    message(bondEvents.length ? `Found ${bondEvents.length.toLocaleString()} bond changes that last at least ${persist} frame${persist === 1 ? '' : 's'}.${bondEvents.length > 200 ? ' The list shows the first 200; the CSV has all.' : ''}` : 'No lasting bond changes found.');
   }
 
   function showFacts(facts) {
@@ -992,9 +1352,11 @@ if (typeof document !== 'undefined') {
     shareSource = source;
     const url = new URL(location.href);
     url.search = '';
+    if (embedded) url.searchParams.set('embed', '1');
     if (source) for (const [key, value] of Object.entries(source)) if (value) url.searchParams.set(key, value);
     history.replaceState(null, '', url);
     $('molecule-share').disabled = !source;
+    $('molecule-embed').disabled = !source;
   }
 
   function leave2D() {
@@ -1008,14 +1370,18 @@ if (typeof document !== 'undefined') {
     syncModeControls();
   }
 
-  function show(data, format, label) {
+  // options.bonds: 'file' or 'distance'; options.wrap: starting coordinates; options.fromData: a LAMMPS data file that a dump can follow.
+  function show(data, format, label, options = {}) {
     if (!viewer) throw new Error('3D viewer could not load. Check your connection and reload.');
     leave2D();
     setShare(null);
+    if (format !== 'lammps') $('molecule-file-kind').value = '';
     viewer.spin(false);
     $('molecule-spin').setAttribute('aria-pressed', 'false');
     $('molecule-spin').textContent = 'Rotate';
     viewer.clear();
+    overlayShapes = []; cubeShapes = [];
+    resetStructureTools();
     hasModel = false;
     structureVersion++;
     cartoonSourceNote = '';
@@ -1025,7 +1391,6 @@ if (typeof document !== 'undefined') {
     selectedAtom = -1;
     measurements = [];
     stopTrajectory(); trajectory = []; indexedDump = null; frameRequest++;
-    $('molecule-trajectory-playback').hidden = true;
     $('molecule-measure-result').textContent = 'Click an atom or enter an ID to inspect it.';
     $('molecule-filter-type').value = ''; $('molecule-filter-id').value = '';
     $('molecule-element-colors').textContent = 'Load a molecule to choose colors.';
@@ -1042,25 +1407,35 @@ if (typeof document !== 'undefined') {
     box = format === 'lammps' && data.cell ? {...data.bounds, cell: data.cell} : null;
     $('molecule-box-controls').hidden = !box;
     $('molecule-box').checked = !!box;
-    $('molecule-wrap').value = 'unwrapped'; $('molecule-wrap').options[0].disabled = false;
+    $('molecule-wrap').value = options.wrap || 'unwrapped';
     const model = format === 'lammps' ? viewer.addModel() : viewer.addModel(data, format);
     if (format === 'lammps') model.addAtoms(data.atoms);
     const count = model.selectedAtoms({}).length;
     if (!count) throw new Error('No atoms could be read from this structure.');
     modelAtoms = model.selectedAtoms({});
+    const big = modelAtoms.length > standardLimit;
+    if (big && rendererMode() !== 'fast') { $('molecule-renderer').value = 'fast'; autoFast = true; }
+    else if (!big && autoFast) { $('molecule-renderer').value = 'standard'; autoFast = false; }
     modelAtoms.forEach((atom, index) => {
       atom.pickIndex = index;
-      if (!elementColors.has(atom.elem)) elementColors.set(atom.elem, colorHex(atom.color));
+      // File contents end up in labels and drawings, so anything that is not an element name becomes X.
+      if (!/^[A-Za-z]{1,2}$/.test(atom.elem)) atom.elem = 'X';
+      if (!elementColors.has(atom.elem)) elementColors.set(atom.elem, defaultColor(atom.elem));
     });
-    model.setClickable({}, true, atom => pickAtom(atom.pickIndex));
-    updateFilters();
+    if (!big) model.setClickable({}, true, atom => pickAtom(atom.pickIndex));
+    basePairs = bondList(modelAtoms); bondPairs = basePairs;
+    fromDataFile = !!options.fromData;
+    $('molecule-bonds').value = options.bonds || (format === 'lammps' && !basePairs.length && modelAtoms.length > 1 ? 'distance' : 'file');
+    placeAtoms({cell: box?.cell || null, wrapped: modelAtoms.map(a => a.wrapped || [a.x, a.y, a.z]), unwrapped: modelAtoms.every(a => a.unwrapped) ? modelAtoms.map(a => a.unwrapped) : null, step: null});
+    updateFilters(); updateTypeElements(); updateColorOptions(); updateGroups();
     showElementColors();
     showLabelColors();
     applyStyle(model);
     drawBox();
-    viewer.zoomTo();
+    fitView();
     updateAtomLabels();
     hasModel = true;
+    setRenderer();
     $('molecule-save').disabled = false;
     $('molecule-copy-png').disabled = false;
     $('molecule-save-svg').disabled = false;
@@ -1072,15 +1447,14 @@ if (typeof document !== 'undefined') {
     $('molecule-spin').disabled = false;
     $('molecule-scene-save').disabled = false;
     currentLabel = label;
-    const facts = structureFacts(modelAtoms);
+    const facts = currentFacts();
     showFacts(facts);
-    message(`${label}: ${count.toLocaleString()} atoms${format === 'lammps' ? `, ${data.bondCount.toLocaleString()} bonds` : ''}.${factsSummary(facts)}${format === 'lammps' && data.unknownTypes.length ? ` Unknown element types ${data.unknownTypes.join(', ')} are shown as X.` : ''}`);
+    message(`${label}: ${count.toLocaleString()} atoms${format === 'lammps' ? `, ${bondPairs.length.toLocaleString()} bonds${$('molecule-bonds').value === 'distance' ? ' (from distances)' : ''}` : ''}.${factsSummary(facts)}${format === 'lammps' && data.unknownTypes.length ? ` Atom types ${data.unknownTypes.join(', ')} have no element; set them under Open → Atom types.` : ''}${data.note ? ` ${data.note}` : ''}`);
     syncCartoon();
   }
 
   // Cartoon ball-and-stick: the same atoms and bonds, redrawn as shaded balls and rods on a clean layout.
   const cartoonOn = () => hasModel && !drawing2d && $('molecule-drawing').value === 'cartoon';
-  const atomColor = (atom, index) => atomOverrides.get(index) || elementColors.get(atom.elem) || '#909090';
 
   function syncCartoon() {
     const on = cartoonOn();
@@ -1183,7 +1557,7 @@ if (typeof document !== 'undefined') {
       image.hidden = false;
       $('molecule-stage').classList.add('is-2d');
       syncCartoon();
-      message(`${label}: 2D structure drawing by RDKit.${factsSummary(structureFacts(modelAtoms))}`);
+      message(`${label}: 2D structure drawing by RDKit.${factsSummary(currentFacts())}`);
       return;
     }
     viewer?.clear();
@@ -1192,9 +1566,8 @@ if (typeof document !== 'undefined') {
     hasModel = false;
     modelAtoms = []; atomOverrides.clear(); selectedAtom = -1; measurements = [];
     stopTrajectory(); trajectory = []; indexedDump = null; frameRequest++;
-    $('molecule-trajectory-playback').hidden = true;
     $('molecule-box-controls').hidden = true;
-    box = null;
+    box = null; resetStructureTools(); drawLegend();
     $('molecule-spin').setAttribute('aria-pressed', 'false');
     $('molecule-spin').textContent = 'Rotate';
     for (const id of ['molecule-save-gif', 'molecule-save-video', 'molecule-preview', 'molecule-labels', 'molecule-spin', 'molecule-scene-save']) $(id).disabled = true;
@@ -1265,47 +1638,87 @@ if (typeof document !== 'undefined') {
   for (const id of ['molecule-filter-type', 'molecule-filter-id']) $(id).addEventListener('change', () => { if (hasModel) updateFilter(); });
   $('molecule-filter-reset').addEventListener('click', () => { $('molecule-filter-type').value = ''; $('molecule-filter-id').value = ''; if (hasModel) updateFilter(); });
   $('molecule-dump').addEventListener('change', async event => {
-    const file = event.target.files[0]; if (!file) return;
-    const current = ++loadId;
-    try {
-      if (!hasModel || !modelAtoms.every(a => Number.isSafeInteger(a.serial) && a.lammpsType != null)) throw new Error('Load the matching LAMMPS data structure first.');
-      message(`Indexing ${file.name}…`);
-      const offsets = await indexDump(file, (done, total) => {
-        if (current !== loadId) throw new Error('Loading cancelled.');
-        message(`Indexing ${file.name}: ${Math.floor(done / total * 100)}%`);
-      });
-      const first = await readDumpFrame(file, offsets, 0); if (current !== loadId) return;
-      const ids = new Map(modelAtoms.map(atom => [atom.serial, atom.lammpsType]));
-      if (first.atoms.length !== ids.size || first.atoms.some(atom => ids.get(atom.id) !== atom.type)) throw new Error('Dump atom IDs and types must match the loaded structure.');
-      stopTrajectory(); frameRequest++; trajectory = []; indexedDump = {file, offsets};
-      $('molecule-frame').max = offsets.length - 1;
-      $('molecule-trajectory-playback').hidden = false; $('molecule-box-controls').hidden = false;
-      await setFrame(0);
-      if (current === loadId) message(`Loaded ${offsets.length} frames. The dump is read locally as needed.`);
-    } catch (error) { if (current === loadId) message(error.message, true); }
-    finally { event.target.value = ''; }
+    const files = [...event.target.files]; event.target.value = '';
+    if (files.length) await openFiles(files);
   });
   $('molecule-frame').addEventListener('input', event => setFrame(Number(event.target.value)));
   $('molecule-play').addEventListener('click', () => {
     if (trajectoryTimer) return stopTrajectory();
+    startTrajectory();
+  });
+  function startTrajectory() {
+    if (frameCount() < 2) return;
+    if (trajectoryTimer) clearInterval(trajectoryTimer);
     $('molecule-play').textContent = 'Pause'; $('molecule-play').setAttribute('aria-pressed', 'true');
     trajectoryTimer = setInterval(async () => {
-      if (frameLoading) return;
+      if (frameLoading || document.hidden) return;
       frameLoading = true;
-      try { await setFrame((Number($('molecule-frame').value) + 1) % frameCount()); } finally { frameLoading = false; }
-    }, 200);
+      try { await setFrame((displayedFrame + 1) % frameCount()); } finally { frameLoading = false; }
+    }, 1000 / Number($('molecule-play-speed').value));
+  }
+  $('molecule-play-speed').addEventListener('change', () => { if (trajectoryTimer) startTrajectory(); });
+  $('molecule-wrap').addEventListener('change', refreshStructure);
+  $('molecule-periodic').addEventListener('change', () => updateMeasurement());
+
+  $('molecule-bonds').addEventListener('change', () => { updateAnalysis(); refreshStructure(); });
+  $('molecule-bond-tolerance').addEventListener('input', () => { $('molecule-bond-tolerance-value').textContent = `${Number($('molecule-bond-tolerance').value).toFixed(2)} Å`; refreshStructure(); });
+  $('molecule-bond-changes').addEventListener('change', refreshStructure);
+  $('molecule-bond-file').addEventListener('change', async event => { const files = [...event.target.files]; event.target.value = ''; if (files.length) await openFiles(files); });
+  const run = (button, action) => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try { await action(); } catch (error) { message(error.message, true); } finally { button.disabled = false; }
   });
-  $('molecule-wrap').addEventListener('change', () => {
-    if (frameCount()) return setFrame(Number($('molecule-frame').value));
-    for (const atom of modelAtoms) if (atom[$('molecule-wrap').value]) [atom.x, atom.y, atom.z] = atom[$('molecule-wrap').value];
-    if (hasModel) { applyStyle(viewer.getModel()); drawBox(); updateAtomLabels(); updateMeasurement(); }
+  run($('molecule-find-changes'), findBondChanges);
+  $('molecule-events-save').addEventListener('click', () => {
+    const id = i => modelAtoms[i].serial ?? i + 1;
+    downloadBlob(new Blob([toCsv(['frame', 'timestep', 'change', 'atom_1', 'element_1', 'atom_2', 'element_2'], bondEvents.map(e => [e.frame + 1, e.timestep, e.type, id(e.i), elementSymbol(modelAtoms[e.i].elem), id(e.j), elementSymbol(modelAtoms[e.j].elem)]))], {type: 'text/csv'}), 'bond-changes.csv');
+  });
+  $('molecule-plot-kind').addEventListener('change', updateAnalysis);
+  run($('molecule-plot'), async () => { chart = await makeChart(); showChart(); message(`Plot ready. ${chart.note}.`); });
+  $('molecule-chart').addEventListener('click', event => {
+    if (!chart?.time || !frameCount()) return;
+    const rect = $('molecule-chart').querySelector('svg').getBoundingClientRect(), step = chart.frameAt((event.clientX - rect.left) / rect.width);
+    let best = 0; chart.points.forEach(([x], i) => { if (Math.abs(x - step) < Math.abs(chart.points[best][0] - step)) best = i; });
+    stopTrajectory(); setFrame(Math.min(frameCount() - 1, best * Math.max(1, Math.ceil(frameCount() / 5000))));
+  });
+  $('molecule-chart-csv').addEventListener('click', () => downloadBlob(new Blob([toCsv([chart.xLabel, chart.yLabel], chart.points)], {type: 'text/csv'}), `${chart.name}.csv`));
+  $('molecule-chart-svg').addEventListener('click', () => downloadBlob(new Blob([lineChart(chart.points, chart).svg], {type: 'image/svg+xml'}), `${chart.name}.svg`));
+
+  $('molecule-color-by').addEventListener('change', () => { syncColorControls(); if (numericColor()) fitColorRange(); if (hasModel) applyStyle(viewer.getModel()); });
+  for (const id of ['molecule-color-min', 'molecule-color-max', 'molecule-color-scale']) $(id).addEventListener('input', () => { if (hasModel) applyStyle(viewer.getModel()); });
+  $('molecule-color-fit').addEventListener('click', () => { fitColorRange(); if (hasModel) applyStyle(viewer.getModel()); });
+  for (const id of ['molecule-cube-level', 'molecule-cube-opacity', 'molecule-cube-positive', 'molecule-cube-negative']) $(id).addEventListener('input', drawCube);
+
+  // In the fast renderer 3Dmol has no shapes to click, so clicks are matched to atoms here.
+  let pressed = null;
+  $('molecule-canvas').addEventListener('pointerdown', event => { pressed = [event.clientX, event.clientY]; });
+  $('molecule-canvas').addEventListener('pointerup', event => {
+    if (rendererMode() !== 'fast' || !hasModel || !pressed || Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 4) return;
+    const rect = $('molecule-canvas').getBoundingClientRect(), radii = window.$3Dmol?.GLModel?.vdwRadii || {}, kind = $('molecule-style').value;
+    const factor = kind === 'stick' ? 0 : (kind === 'sphere' ? 0.65 : 0.28) * Number($('molecule-atom-size').value);
+    const index = atomAt(modelAtoms, cameraState(), (event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2, atom => Math.max(0.3, (radii[elementSymbol(atom.elem)] ?? 1.5) * factor), visibleAtom);
+    if (index >= 0) pickAtom(index);
   });
 
+  // Help text beside a control opens from a small “?” button.
+  for (const [number, note] of [...document.querySelectorAll('.molecule-tool small.tip')].entries()) {
+    const button = document.createElement('button');
+    note.id ||= `molecule-tip-${number}`; note.hidden = true;
+    Object.assign(button, {type: 'button', className: 'molecule-tip', textContent: '?', title: 'Help'});
+    button.setAttribute('aria-expanded', 'false'); button.setAttribute('aria-controls', note.id);
+    button.setAttribute('aria-label', `Help: ${(note.dataset.for ? $(note.dataset.for) : note.previousElementSibling)?.firstChild?.textContent.trim() || 'this control'}`);
+    button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); note.hidden = !note.hidden; button.setAttribute('aria-expanded', String(!note.hidden)); });
+    const target = $(note.dataset.for); target.append(' ', button);
+  }
+  const exportMenu = $('molecule-export-menu');
+  document.addEventListener('pointerdown', event => { if (exportMenu.open && !animationBusy && !exportMenu.contains(event.target)) exportMenu.open = false; });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && exportMenu.open && !animationBusy) { exportMenu.open = false; exportMenu.querySelector('summary').focus(); } });
+
   $('molecule-scene-save').addEventListener('click', () => {
-    const atoms = modelAtoms.map(a => ({elem:a.elem, serial:a.serial, lammpsType:a.lammpsType, moleculeId:a.moleculeId, charge:a.charge, x:a.x, y:a.y, z:a.z, wrapped:a.wrapped, unwrapped:a.unwrapped, bonds:a.bonds, bondOrder:a.bondOrder}));
+    const atoms = modelAtoms.map(a => ({elem:a.elem, serial:a.serial, lammpsType:a.lammpsType, moleculeId:a.moleculeId, charge:a.charge, x:a.x, y:a.y, z:a.z, wrapped:a.wrapped, unwrapped:a.unwrapped, bonds:a.bonds, bondOrder:a.bondOrder, props:a.props}));
     const controls = {};
     document.querySelectorAll('.molecule-tool input[id]:not([type=file]), .molecule-tool select[id]').forEach(el => { controls[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
-    const scene = {version:1, label:currentLabel, atoms, cell:box?.cell || null, trajectory, frame:Number($('molecule-frame').value), controls, view:viewer.getView(), elementColors:[...elementColors], atomOverrides:[...atomOverrides], labelColors:[...labelColors], hiddenLabelElements:[...hiddenLabelElements], labels:$('molecule-labels').getAttribute('aria-pressed') === 'true', selectedAtom, measurements};
+    const scene = {version:1, label:currentLabel, atoms, cell:box?.cell || null, trajectory:trajectory.map(f => ({...f, props:Object.fromEntries(Object.entries(f.props || {}).map(([name, values]) => [name, Array.from(values)]))})), frame:Number($('molecule-frame').value), controls, view:viewer.getView(), elementColors:[...elementColors], atomOverrides:[...atomOverrides], labelColors:[...labelColors], hiddenLabelElements:[...hiddenLabelElements], labels:$('molecule-labels').getAttribute('aria-pressed') === 'true', selectedAtom, measurements};
     const blob = new Blob([JSON.stringify(scene)], {type:'application/json'});
     if (blob.size > 25000000) return message('Scene exceeds the 25 MB restore limit. Use a smaller trajectory.', true);
     downloadBlob(blob, 'molecule-scene.json');
@@ -1321,18 +1734,19 @@ if (typeof document !== 'undefined') {
       if (file.size > 25000000) throw new Error('Choose a scene under 25 MB.');
       const scene = JSON.parse(await file.text());
       if (current !== loadId) return;
-      if (scene.version !== 1 || !Array.isArray(scene.atoms) || !scene.atoms.length || scene.atoms.length > 20000 || !Array.isArray(scene.view) || scene.view.length !== 8 || !scene.view.every(Number.isFinite)) throw new Error('Invalid scene file.');
+      if (scene.version !== 1 || !Array.isArray(scene.atoms) || !scene.atoms.length || scene.atoms.length > maxAtoms || !Array.isArray(scene.view) || scene.view.length !== 8 || !scene.view.every(Number.isFinite)) throw new Error('Invalid scene file.');
       const n = scene.atoms.length;
       if (scene.measurements != null && (!Array.isArray(scene.measurements) || scene.measurements.length > 4 || new Set(scene.measurements).size !== scene.measurements.length || scene.measurements.some(i => !Number.isSafeInteger(i) || i < 0 || i >= n))) throw new Error('Invalid measurement in scene file.');
       const validPosition = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
-      if (!scene.atoms.every(a => typeof a.elem === 'string' && /^[A-Za-z]{1,3}$/.test(a.elem) && [a.x,a.y,a.z].every(Number.isFinite) && Array.isArray(a.bonds) && a.bonds.every(i => Number.isSafeInteger(i) && i >= 0 && i < n) && (!a.bondOrder || Array.isArray(a.bondOrder)) && (a.wrapped == null || validPosition(a.wrapped)) && (a.unwrapped == null || validPosition(a.unwrapped)))) throw new Error('Invalid atoms in scene file.');
+      if (!scene.atoms.every(a => typeof a.elem === 'string' && /^[A-Za-z]{1,3}$/.test(a.elem) && [a.x,a.y,a.z].every(Number.isFinite) && Array.isArray(a.bonds) && a.bonds.every(i => Number.isSafeInteger(i) && i >= 0 && i < n) && (!a.bondOrder || Array.isArray(a.bondOrder)) && (a.wrapped == null || validPosition(a.wrapped)) && (a.unwrapped == null || validPosition(a.unwrapped)) && (a.props == null || (typeof a.props === 'object' && Object.values(a.props).every(Number.isFinite))))) throw new Error('Invalid atoms in scene file.');
       if (scene.cell) fractional(scene.cell, scene.cell.origin);
       if (!Array.isArray(scene.trajectory) || scene.trajectory.length > 1000 || scene.trajectory.length * n > 1000000) throw new Error('Invalid trajectory in scene file.');
       const trajectoryIds = new Map(scene.atoms.map(atom => [atom.serial, atom.lammpsType]));
       if (scene.trajectory.length && (trajectoryIds.size !== n || [...trajectoryIds].some(([id,type]) => !Number.isSafeInteger(id) || !Number.isSafeInteger(type)))) throw new Error('Invalid trajectory atom IDs in scene file.');
       for (const frame of scene.trajectory) {
         if (!Array.isArray(frame.atoms) || frame.atoms.length !== n || !Number.isFinite(frame.timestep)) throw new Error('Invalid trajectory frame in scene file.');
-        fractional(frame.cell, frame.cell.origin);
+        if (frame.cell) fractional(frame.cell, frame.cell.origin);
+        if (frame.props && !Object.values(frame.props).every(values => Array.isArray(values) && values.length === n && values.every(Number.isFinite))) throw new Error('Invalid trajectory columns in scene file.');
         if (new Set(frame.atoms.map(a => a.id)).size !== n || !frame.atoms.every(a => trajectoryIds.get(a.id) === a.type && validPosition(a.wrapped) && (a.unwrapped === null || validPosition(a.unwrapped)))) throw new Error('Invalid trajectory coordinates or atom IDs in scene file.');
       }
       const pairs = value => Array.isArray(value) ? value : [];
@@ -1340,7 +1754,8 @@ if (typeof document !== 'undefined') {
       const colors = pairs(scene.elementColors).filter(([key,value]) => typeof key === 'string' && validColor(value));
       const overrides = pairs(scene.atomOverrides).filter(([key,value]) => Number.isSafeInteger(key) && key >= 0 && key < n && validColor(value));
       const labels = pairs(scene.labelColors).filter(([key,value]) => typeof key === 'string' && validColor(value));
-      show({atoms:scene.atoms, cell:scene.cell, bounds:{}, unknownTypes:[], bondCount:scene.atoms.reduce((sum,a)=>sum+a.bonds.length,0)/2}, 'lammps', typeof scene.label === 'string' ? scene.label : 'Saved scene');
+      $('molecule-file-kind').value = scene.controls?.['molecule-file-kind'] === 'lammps' || (scene.controls && !('molecule-file-kind' in scene.controls) && scene.atoms.some(a => a.lammpsType != null)) ? 'lammps' : '';
+      show({atoms:scene.atoms, cell:scene.cell, bounds:{}, unknownTypes:[], bondCount:scene.atoms.reduce((sum,a)=>sum+a.bonds.length,0)/2}, 'lammps', typeof scene.label === 'string' ? scene.label : 'Saved scene', {bonds: 'file'});
       for (const [id, value] of Object.entries(scene.controls || {})) {
         const el = $(id); if (!el || !el.closest('.molecule-tool') || el.type === 'file') continue;
         if (el.type === 'checkbox' && typeof value === 'boolean') el.checked = value;
@@ -1348,14 +1763,23 @@ if (typeof document !== 'undefined') {
       }
       describeExample(exampleSelect.selectedOptions[0]);
       elementColors.clear(); for (const entry of colors) elementColors.set(...entry);
-      for (const atom of modelAtoms) if (!elementColors.has(atom.elem)) elementColors.set(atom.elem, colorHex(atom.color));
+      for (const atom of modelAtoms) if (!elementColors.has(atom.elem)) elementColors.set(atom.elem, defaultColor(atom.elem));
       atomOverrides.clear(); for (const entry of overrides) atomOverrides.set(...entry);
       labelColors.clear(); for (const entry of labels) labelColors.set(...entry);
       hiddenLabelElements.clear(); for (const item of Array.isArray(scene.hiddenLabelElements) ? scene.hiddenLabelElements : []) if (typeof item === 'string') hiddenLabelElements.add(item);
       $('molecule-labels').setAttribute('aria-pressed', String(!!scene.labels));
       $('molecule-labels').textContent = scene.labels ? 'Hide element labels' : 'Show element labels';
       showElementColors(); showLabelColors(); applyStyle(viewer.getModel()); applyRenderSettings();
-      if (scene.trajectory.length) { loadTrajectory(scene.trajectory); setFrame(Math.max(0, Math.min(scene.trajectory.length - 1, Number(scene.frame) || 0))); }
+      if ($('molecule-bonds').value === 'bondfile') $('molecule-bonds').value = 'distance';
+      if (scene.trajectory.length) {
+        loadTrajectory(scene.trajectory);
+        await setFrame(Math.max(0, Math.min(scene.trajectory.length - 1, Number(scene.frame) || 0)));
+      }
+      const colorBy = scene.controls?.['molecule-color-by'];
+      updateColorOptions();
+      if ([...$('molecule-color-by').options].some(option => option.value === colorBy)) $('molecule-color-by').value = colorBy;
+      syncColorControls(); updateAnalysis(); applyStyle(viewer.getModel());
+      $('molecule-bond-tolerance-value').textContent = `${Number($('molecule-bond-tolerance').value).toFixed(2)} Å`;
       selectedAtom = Number.isSafeInteger(scene.selectedAtom) && scene.selectedAtom >= 0 && scene.selectedAtom < n ? scene.selectedAtom : -1;
       measurements = scene.measurements || [];
       updatePickedAtom(); updateMeasurement();
@@ -1399,22 +1823,152 @@ if (typeof document !== 'undefined') {
     } catch (error) { if (current === loadId) message(error.message, true); }
   });
 
-  $('molecule-file').addEventListener('change', event => { if (event.target.files[0]) loadFile(event.target.files[0]); });
-  async function loadFile(file) {
+  $('molecule-file').addEventListener('change', event => { const files = [...event.target.files]; event.target.value = ''; if (files.length) openFiles(files); });
+
+  // Opens one or more files together: the structure first, then its trajectory, then its bond file. Returns true on success.
+  async function openFiles(files, share = null) {
+    const rank = {scene: 0, bonds: 3, dump: 2};
+    try {
+      const known = [];
+      for (const file of files) {
+        const format = detectFormat(file.name, await file.slice(0, 20000).text());
+        if (!format) throw new Error(`Cannot tell what “${file.name}” is. Supported: LAMMPS data, dump, and bond files, XYZ, CIF, POSCAR, cube, PDB, MOL, and SDF.`);
+        known.push({file, format});
+      }
+      known.sort((a, b) => (rank[a.format] ?? 1) - (rank[b.format] ?? 1));
+      if (known.filter(({format}) => (rank[format] ?? 1) < 2).length > 1) throw new Error('Open one structure at a time. A dump and a bond file can come with it.');
+      for (const {file, format} of known) {
+        if (format === 'scene') await openScene(file);
+        else if (format === 'dump') await loadDump(file);
+        else if (format === 'bonds') await loadBonds(file);
+        else await loadStructure(file, format);
+      }
+      if (share) setShare(share);
+      return true;
+    } catch (error) { if (error.message !== 'Loading cancelled.') message(error.message, true); return false; }
+  }
+
+  async function loadStructure(file, format) {
     const current = ++loadId;
     clearExample();
+    if (file.size > 200_000_000) throw new Error('Choose a file under 200 MB.');
+    message(`Reading ${file.name}…`);
+    const text = await file.text();
+    if (current !== loadId) throw new Error('Loading cancelled.');
+    $('molecule-file-kind').value = format === 'lammps' ? 'lammps' : '';
+    if (format === 'lammps') show(parseLammps(text), 'lammps', file.name, {fromData: true});
+    else if (format === 'xyz') {
+      const {elements, frames} = parseXyz(text), first = frames[0];
+      show(structure(first.atoms.map((atom, i) => ({id: atom.id, type: atom.type, elem: elements[i], position: atom.wrapped, unwrapped: atom.unwrapped})), first.cell), 'lammps', file.name, {bonds: 'distance'});
+      if (frames.length > 1 || Object.keys(first.props).length) { await loadTrajectory(frames); message(`${file.name}: ${modelAtoms.length.toLocaleString()} atoms, ${frames.length.toLocaleString()} frames.`); }
+    } else if (format === 'cif' && !/^_atom_site\./m.test(text)) show(parseCif(text), 'lammps', file.name, {bonds: 'distance', wrap: 'wrapped'});
+    else if (format === 'poscar') show(parsePoscar(text), 'lammps', file.name, {bonds: 'distance', wrap: 'wrapped'});
+    else if (format === 'cube') {
+      const parsed = parseCube(text);
+      show(parsed, 'lammps', file.name, {bonds: 'distance'});
+      cubeData = {...parsed.cube, volume: new window.$3Dmol.VolumeData(text, 'cube')};
+      delete cubeData.text;
+      $('molecule-cube-controls').hidden = false; $('molecule-cube-negative-row').hidden = !cubeData.negative;
+      await setRenderer(); drawCube();
+    } else show(text, format, file.name);
+    if ($('molecule-drawing').value === '2d') await draw2DFromModel(current);
+  }
+
+  // A dump follows the loaded data file when the atoms match; otherwise it opens on its own.
+  async function loadDump(file) {
+    const current = ++loadId;
+    message(`Indexing ${file.name}…`);
+    const offsets = await indexDump(file, (done, total) => {
+      if (current !== loadId) throw new Error('Loading cancelled.');
+      message(`Indexing ${file.name}: ${Math.floor(done / total * 100)}%`);
+    });
+    const first = await readDumpFrame(file, offsets, 0);
+    if (current !== loadId) throw new Error('Loading cancelled.');
+    let matches = false;
+    if (fromDataFile && hasModel) { try { frameRows(first); matches = true; } catch { /* opened on its own below */ } }
+    const unmatched = fromDataFile && !matches;
+    if (!matches) {
+      clearExample();
+      $('molecule-file-kind').value = 'lammps';
+      show(structureFromFrame(first), 'lammps', file.name, {bonds: 'distance'});
+    }
+    stopTrajectory(); frameRequest++; trajectory = []; resetReference(); bondEvents = []; showBondEvents(); chart = null; showChart();
+    indexedDump = {file, offsets}; displayedFrame = 0;
+    showPlayback(offsets.length);
+    if (!await setFrame(0)) return;
+    fitView(); viewer.render();
+    updateColorOptions();
+    const unknown = modelAtoms.some(atom => atom.elem === 'X');
+    message(`${file.name}: ${modelAtoms.length.toLocaleString()} atoms, ${offsets.length.toLocaleString()} frame${offsets.length === 1 ? '' : 's'}.${unmatched ? ' Its atoms do not match the data file, so it was opened on its own.' : ''}${unknown ? ' Some atom types have no element; set them under Open → Atom types.' : ''}`);
+  }
+
+  async function loadBonds(file) {
+    if (!hasModel) throw new Error('Open the structure or dump first, then its bond file.');
+    if (file.size > 200_000_000) throw new Error('Choose a bond file under 200 MB.');
+    message(`Reading ${file.name}…`);
+    const steps = parseBondFile(await file.text());
+    bondFile = {name: file.name, steps};
+    $('molecule-bonds').querySelector('option[value="bondfile"]').disabled = false;
+    $('molecule-bonds').value = 'bondfile';
+    updateAnalysis();
+    message(`${file.name}: bonds for ${steps.size.toLocaleString()} steps.`);
+    await refreshStructure();
+  }
+
+  // Files on the web: read straight into the browser, from sites that allow it.
+  async function fetchFile(address, limit = 300_000_000) {
+    let response;
+    try { response = await fetch(address, {credentials: 'omit', referrerPolicy: 'no-referrer'}); }
+    catch { throw new Error(`${new URL(address).hostname} could not be read. The site may not allow other pages to read its files; GitHub and RCSB do.`); }
+    if (!response.ok) throw new Error(`The file could not be loaded (HTTP ${response.status}).`);
+    const total = Number(response.headers.get('content-length')) || 0, chunks = []; let size = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const {done, value} = await reader.read(); if (done) break;
+      chunks.push(value); size += value.length;
+      if (size > limit) { reader.cancel(); throw new Error('Files from the web are limited to 300 MB.'); }
+      message(`Downloading: ${(size / 1e6).toFixed(1)}${total >= size ? ` of ${(total / 1e6).toFixed(1)}` : ''} MB…`);
+    }
+    return new File(chunks, decodeURIComponent(new URL(address).pathname.split('/').pop()) || 'file');
+  }
+  async function openAddresses(list) {
+    const names = ['url', 'traj', 'bonds'], current = ++loadId;
     try {
-      if (file.size > 10_000_000) throw new Error('Choose a file under 10 MB.');
-      message(`Reading ${file.name}…`);
-      const text = await file.text();
+      const addresses = list.map(text => text?.trim() ? fileAddress(text) : null);
+      if (!addresses[0]) throw new Error('Enter the address of a structure or dump file.');
+      ['molecule-url', 'molecule-url-traj'].forEach((id, i) => { $(id).value = addresses[i] || ''; });
+      const files = []; for (const address of addresses) if (address) files.push(await fetchFile(address));
       if (current !== loadId) return;
-      const extension = file.name.split('.').pop().toLowerCase();
-      const format = {data: 'lammps', mol: 'sdf', sdf: 'sdf', pdb: 'pdb', xyz: 'xyz'}[extension];
-      if (!format) throw new Error('Choose a .data, .mol, .sdf, .pdb, or .xyz file.');
-      show(format === 'lammps' ? parseLammps(text) : text, format, file.name);
-      if ($('molecule-drawing').value === '2d') await draw2DFromModel(current);
+      await openFiles(files, Object.fromEntries(addresses.map((address, i) => [names[i], address])));
     } catch (error) { if (current === loadId) message(error.message, true); }
   }
+  $('molecule-url-form').addEventListener('submit', event => { event.preventDefault(); openAddresses([$('molecule-url').value, $('molecule-url-traj').value]); });
+
+  const demos = {
+    reaction: {file: 'hydrogen-transfer.lammpstrj', label: 'Hydrogen transfer (made-up animation)', note: 'Phenol hands a hydrogen to a methoxy radical. This is a made-up animation, not a simulation.', play: true, molecules: [1, 2]},
+    crystal: {file: 'mos2.poscar', label: 'MoS₂ monolayer', note: 'MoS₂ monolayer built from textbook lattice values.'},
+    orbital: {file: 'benzene-pi.cube', label: 'Benzene π orbital', note: 'A π orbital of benzene from the simple Hückel model. Change the surface under Style.'},
+  };
+  async function openDemo(name) {
+    if (name === 'additive') { exampleSelect.value = 'adpa-dioctyl.mol'; exampleSelect.dispatchEvent(new Event('change')); return; }
+    const demo = demos[name]; if (!demo) return message(`No demo named “${name}”.`, true);
+    const current = ++loadId;
+    try {
+      message('Loading demo…');
+      const response = await fetch(new URL(`demos/${demo.file}`, import.meta.url)); if (!response.ok) throw new Error('The demo could not be loaded.');
+      const file = new File([await response.blob()], demo.file); if (current !== loadId) return;
+      if ($('molecule-drawing').value !== '3d' && !params.get('view')) { $('molecule-drawing').value = '3d'; syncSmilesView(); }
+      fromDataFile = false;
+      if (!await openFiles([file], {demo: name})) return;
+      currentLabel = demo.label; message(demo.note);
+      if (demo.molecules) {
+        viewer.zoomTo({index: modelAtoms.flatMap((atom, index) => demo.molecules.includes(atom.moleculeId) ? [index] : [])});
+        viewer.zoom(0.85 * portraitZoom()); viewer.render();
+      }
+      if (demo.play && !matchMedia('(prefers-reduced-motion: reduce)').matches) startTrajectory();
+    } catch (error) { if (current === loadId) message(error.message, true); }
+  }
+  for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => openDemo(button.dataset.demo));
 
   // Drag and drop: structure files and saved scenes can be dropped onto the viewer.
   const dropZone = $('molecule-stage');
@@ -1427,12 +1981,7 @@ if (typeof document !== 'undefined') {
     if (!hasFiles(event)) return;
     event.preventDefault();
     dragDepth = 0; $('molecule-drop').hidden = true;
-    const file = event.dataTransfer.files[0];
-    if (!file) return;
-    const extension = file.name.split('.').pop().toLowerCase();
-    if (extension === 'json') return openScene(file);
-    if (['dump', 'lammpstrj'].includes(extension)) return message('Open trajectories from Analyze → Trajectory, after loading the matching data file.', true);
-    loadFile(file);
+    openFiles([...event.dataTransfer.files]);
   });
 
   $('molecule-smiles-form').addEventListener('submit', event => {
@@ -1505,7 +2054,7 @@ if (typeof document !== 'undefined') {
     if (mode === '2d') { if (!drawing2d) draw2DFromModel(); return; }
     leave2D();
     syncCartoon();
-    if (mode === '3d') message(`${currentLabel}: 3D view.${factsSummary(structureFacts(modelAtoms))}`);
+    if (mode === '3d') message(`${currentLabel}: 3D view.${factsSummary(currentFacts())}`);
   });
 
   // The free RDKit service sleeps when idle; ping it as the page opens so it is awake by the time someone loads a SMILES.
@@ -1529,13 +2078,20 @@ if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeRdkit(); });
   wakeRdkit();
 
+  $('molecule-embed').addEventListener('click', async () => {
+    if (!shareSource) return;
+    const url = new URL(location.href); url.searchParams.set('embed', '1');
+    const code = `<iframe src="${url.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" title="Molecule viewer" width="100%" height="480" style="border:1px solid #ddd" allow="fullscreen" loading="lazy"></iframe>`;
+    try { await navigator.clipboard.writeText(code); message('Embed code copied. Paste it into the HTML of your page.'); }
+    catch { message(`Copy this code: ${code}`); }
+  });
   $('molecule-share').addEventListener('click', async () => {
     if (!shareSource) return;
     try { await navigator.clipboard.writeText(location.href); message('Link copied. Anyone with it opens this structure.'); }
     catch { message(`Copy this link: ${location.href}`); }
   });
 
-  $('molecule-hide-h').addEventListener('change', () => { if (hasModel) updateFilter(); });
+  $('molecule-hide-h').addEventListener('change', () => { if (hasModel) { updateFilter(); drawBox(); } });
 
   $('molecule-style').addEventListener('change', () => {
     if (!hasModel) return;
@@ -1587,7 +2143,7 @@ if (typeof document !== 'undefined') {
     updatePickedAtom();
     applyStyle(viewer.getModel());
   });
-  $('molecule-reset').addEventListener('click', () => { if (hasModel) { viewer.zoomTo(); viewer.render(); } });
+  $('molecule-reset').addEventListener('click', () => { if (hasModel) { fitView(); viewer.render(); } });
   $('molecule-box').addEventListener('change', drawBox);
   $('molecule-box-radius').addEventListener('input', () => {
     $('molecule-box-radius-value').textContent = `${Number($('molecule-box-radius').value).toFixed(2)} Å`;
@@ -1645,12 +2201,13 @@ if (typeof document !== 'undefined') {
     showRenderValues();
     applyRenderSettings();
   });
+  $('molecule-renderer').addEventListener('change', () => { autoFast = false; });
   $('molecule-renderer').addEventListener('change', setRenderer);
   $('molecule-transparent').addEventListener('input', applyRenderSettings);
-  new ResizeObserver(() => { if (!exporting) sizeStudio(); }).observe($('molecule-canvas'));
+  new ResizeObserver(() => { if (!exporting) { viewer?.resize(); sizeStudio(); drawLegend(); } }).observe($('molecule-canvas'));
   showRenderValues();
   applyRenderSettings();
-  const stage = $('molecule-stage');
+  const stage = $('molecule-view');
   $('molecule-fullscreen').addEventListener('click', async () => {
     try {
       if (document.fullscreenElement === stage) await document.exitFullscreen();
@@ -1726,6 +2283,8 @@ if (typeof document !== 'undefined') {
     if (!hasModel) return;
     if (animationBusy) return;
     stopTrajectory();
+    const startFrame = displayedFrame;
+    if (format === 'preview') $('molecule-export-menu').open = true;
     const controls = [...document.querySelectorAll('.molecule-tool button, .molecule-tool input, .molecule-tool select')];
     const disabled = controls.map(control => control.disabled);
     const canvas = viewer.getCanvas();
@@ -1745,7 +2304,7 @@ if (typeof document !== 'undefined') {
         $('molecule-preview').textContent = 'Stop preview';
       }
       canvas.style.pointerEvents = 'none';
-      message(format === 'preview' ? 'Previewing rotation…' : format === 'GIF' ? 'Creating GIF…' : 'Creating video…');
+      message(format === 'preview' ? 'Previewing…' : format === 'GIF' ? 'Creating GIF…' : 'Creating video…');
       if (format === 'preview') {
         const completed = await renderPreview(view, settings);
         message(completed ? 'Preview complete; original view restored.' : 'Preview stopped; original view restored.');
@@ -1760,14 +2319,15 @@ if (typeof document !== 'undefined') {
           return {blob: await recordVideo(view, settings, output), extension: videoFormat[1], width, height};
         });
         if (blob.size < 100) throw new Error('The recorded file is empty.');
-        downloadBlob(blob, `molecule-rotation.${extension}`);
-        message(`Saved ${settings.from}° to ${settings.to}° ${settings.motion === 'oscillate' ? 'back-and-forth motion' : 'rotation'} over ${settings.duration} s as ${width} × ${height} ${extension.toUpperCase()}${format === 'video' ? ` at ${settings.fps} fps` : ''}.`);
+        downloadBlob(blob, `${settings.frames ? 'trajectory' : 'molecule-rotation'}.${extension}`);
+        message(`Saved ${settings.frames ? `${settings.frames} trajectory frames` : `${settings.from}° to ${settings.to}° ${settings.motion === 'oscillate' ? 'back-and-forth motion' : 'rotation'}`} over ${settings.duration} s as ${width} × ${height} ${extension.toUpperCase()}${format === 'video' ? ` at ${settings.fps} fps` : ''}.`);
       }
     } catch (error) { message(`${format === 'preview' ? 'Preview' : format + ' export'} failed: ${error.message}`, true); }
     finally {
       cancelPreview = null;
       animationBusy = false;
       $('molecule-preview').textContent = 'Preview';
+      if (frameCount() && displayedFrame !== startFrame) await setFrame(startFrame);
       if (view) {
         viewer.setView(view);
         viewer.render();
@@ -1779,9 +2339,9 @@ if (typeof document !== 'undefined') {
   });
 
   // Keyboard shortcuts, ignored while typing in a field or with a modifier key held.
-  const shortcutHelp = 'Shortcuts: F fit view, Shift+F fullscreen, R rotate, L element labels, H hide hydrogens, 1/2/3 3D ball and stick / stick / space filling, 4 cartoon, 5 2D drawing, P save PNG.';
+  const shortcutHelp = 'Shortcuts: F fit view, Shift+F fullscreen, R rotate, L element labels, H hide hydrogens, 1/2/3 3D ball and stick / stick / space filling, 4 cartoon, 5 2D drawing, Space play or pause, ←/→ step frames, P save PNG.';
   document.addEventListener('keydown', event => {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || (event.repeat && !event.key.startsWith('Arrow'))) return;
     if (event.target.closest?.('input, select, textarea, [contenteditable="true"]')) return;
     // Only controls shown for the current drawing style respond.
     const press = id => { if (!$(id).disabled && $(id).checkVisibility()) $(id).click(); };
@@ -1793,7 +2353,9 @@ if (typeof document !== 'undefined') {
     else if (key === 'r') press('molecule-spin');
     else if (key === 'l') press('molecule-labels');
     else if (key === 'h') press('molecule-hide-h');
-    else if (key === 'p') press('molecule-save');
+    else if (key === 'p') { if (!$('molecule-save').disabled) $('molecule-save').click(); }
+    else if (key === ' ' && frameCount() > 1 && !event.target.closest?.('button, summary, a')) $('molecule-play').click();
+    else if ((key === 'ArrowRight' || key === 'ArrowLeft') && frameCount() > 1) { stopTrajectory(); setFrame((displayedFrame + (key === 'ArrowRight' ? 1 : frameCount() - 1)) % frameCount()); }
     else if (styles[key]) { $('molecule-style').value = styles[key]; $('molecule-style').dispatchEvent(new Event('change')); drawing('3d'); }
     else if (key === '4') drawing('cartoon');
     else if (key === '5') drawing('2d');
@@ -1803,7 +2365,6 @@ if (typeof document !== 'undefined') {
   });
 
   // Shareable links: ?example=caffeine or ?smiles=CCO, with optional view=2d or view=cartoon.
-  const params = new URLSearchParams(location.search);
   if (['2d', 'cartoon'].includes(params.get('view'))) $('molecule-drawing').value = params.get('view');
   syncSmilesView();
   syncModeControls();
@@ -1816,9 +2377,10 @@ if (typeof document !== 'undefined') {
   } else if (smilesParam) {
     $('molecule-smiles').value = smilesParam.slice(0, 500);
     $('molecule-smiles-form').requestSubmit();
+  } else if (params.get('url')) {
+    openAddresses([params.get('url'), params.get('traj'), params.get('bonds')]);
   } else {
-    // A plain visit opens with a molecule from my research instead of an empty canvas.
-    exampleSelect.value = 'adpa-dioctyl.mol';
-    exampleSelect.dispatchEvent(new Event('change'));
+    // A plain visit opens with a small reaction that plays.
+    openDemo(params.get('demo') || 'reaction');
   }
 }

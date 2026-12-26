@@ -1,7 +1,7 @@
 # Molecule viewer
 
-A browser-based viewer for molecules and LAMMPS simulation structures, with custom
-colors and labels, a Studio renderer (materials, lights, shadows, ambient
+A browser-based viewer for molecules, crystals, and LAMMPS trajectories. It shows bonds
+that form and break, colors atoms by property, plots g(r) and MSD, and has custom labels, a Studio renderer (materials, lights, shadows, ambient
 occlusion), and high-resolution image, GIF, and MP4 exports.
 
 Live at **https://shihabahmed.com/molecule-viewer/**.
@@ -31,15 +31,17 @@ Serve the repository root over HTTP (ES modules do not load from `file://`):
 python3 -m http.server 8000
 ```
 
-Open `http://localhost:8000/`. Locally the page uses the fallback header and styles,
-and the SMILES box can only use PubChem, because the RDKit service accepts requests
-from the website only.
+Open `http://localhost:8000/`. Locally the page uses the fallback header and styles.
 
 ## Tests
 
 ```sh
 node scripts/test_molecule_viewer.mjs
+node scripts/test_simulation_tools.mjs
 ```
+
+The second script covers distance bonds, periodic geometry, bond-change detection, file
+formats, g(r), MSD, and the demo files.
 
 The checks cover the LAMMPS parser, styles, export sizes, video bitrates, Studio
 geometry, GIF encoding, that every example in the dropdown has a valid MOL file, and
@@ -47,26 +49,34 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
 
 ## How it works
 
-- Structure files (LAMMPS `.data`, MOL/SDF, PDB, XYZ) are read in the browser and never
+- Structure files (LAMMPS data, dump, and bond files, XYZ and extended XYZ, CIF, POSCAR,
+  Gaussian cube, MOL/SDF, PDB) are read in the browser and never
   uploaded.
-- The Analyze panel measures distances, angles, and dihedrals using displayed
-  coordinates; distance units are the file's units and no periodic minimum-image
-  correction is applied. LAMMPS atom ID, type, molecule ID, and charge are available
+- The Analyze panel measures distances, angles, and dihedrals, by default with the nearest
+  periodic image at each step; distance units are the file's units. LAMMPS atom ID, type, molecule ID, and charge are available
   where present, and atoms can be filtered by type or molecule ID.
 - LAMMPS data files support orthogonal, restricted and general triclinic boxes.
   Data files do not record boundary conditions, so
   wrapping assumes all three directions are periodic. Unwrapped coordinates use
   image flags if present; otherwise bonded atoms are reconstructed by assuming each
   fractional bond displacement is less than half a cell. This may be inaccurate for
-  longer bonds or strongly skewed cells; use image flags when available. Wrapped bonds
-  may cross the entire display box.
-- For trajectory playback, load a matching LAMMPS data file, then a text dump with
-  `id`, `type`, and `x y z`, `xu yu zu`, `xs ys zs`, or `xsu ysu zsu`. Atom IDs and
-  types must stay constant. Image flags (`ix iy iz`) or unwrapped coordinates are
-  required for the unwrapped view; reactive bond changes are not inferred from dump
-  coordinates. Orthogonal, restricted and general triclinic dump boxes are supported.
-  Dumps are indexed locally and read one frame at a time, including multi-gigabyte files;
-  each frame is limited to 20,000 atoms and 100 MB. Indexing large files takes time.
+  longer bonds or strongly skewed cells; use image flags when available. Bonds that
+  would cross the whole box are not drawn.
+- A text dump opens on its own or follows a matching LAMMPS data file. It needs `id`,
+  `type` or `element`, and `x y z`, `xu yu zu`, `xs ys zs`, or `xsu ysu zsu`. Atom IDs and
+  types must stay constant. Dumps are indexed locally and read one frame at a time; each
+  frame is limited to 200,000 atoms. Other numeric columns can be used for coloring.
+- Bonds come from the file, from distances (sum of covalent radii plus a tolerance), or
+  from a `fix reaxff/bonds` or `dump local` file. The last two are updated every frame and
+  compared with the first frame. Distance bonds are a geometric guess.
+- `molecule-viewer.mjs` runs the page. `molecule-formats.mjs` reads files,
+  `molecule-bonds.mjs` handles bonds and periodic geometry, `molecule-plots.mjs` does g(r),
+  MSD, charts, and color scales, and `molecule-fast.mjs` draws large systems.
+- URL parameters: `url`, `traj`, and `bonds` open files from https addresses, `demo` and
+  `example` open built-in structures, `smiles` builds a molecule, and `embed=1` hides
+  everything but the viewer.
+- The demos in `assets/demos/` come from `scripts/make_demos.py`. The reaction is an
+  illustrative animation made from formulas, not a simulation.
 - Save scene downloads a JSON file containing the current structure, camera,
   measurement, and visual controls. A locally indexed dump is not embedded: reopen it
   after restoring the scene to resume playback. Older embedded trajectories still restore.

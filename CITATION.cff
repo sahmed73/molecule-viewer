@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: If you use this viewer in your work, please cite it as below.
+title: Molecule viewer
+type: software
+authors:
+  - given-names: Shihab
+    family-names: Ahmed
+version: 1.0-beta
+date-released: 2026-12-26
+url: https://shihabahmed.com/molecule-viewer/
+repository-code: https://github.com/sahmed73/molecule-viewer
+license: MIT
