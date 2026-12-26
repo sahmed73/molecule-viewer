@@ -65,7 +65,8 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
 - A text dump opens on its own or follows a matching LAMMPS data file. It needs `id`,
   `type` or `element`, and `x y z`, `xu yu zu`, `xs ys zs`, or `xsu ysu zsu`. Atom IDs and
   types must stay constant. Dumps are indexed locally and read one frame at a time; each
-  frame is limited to 200,000 atoms. Other numeric columns can be used for coloring.
+  frame is limited to 200,000 atoms. Bond files and XYZ files above 100 MB are indexed the
+  same way, so file size does not set the memory use. Other numeric columns can be used for coloring.
 - Bonds come from the file, from distances (sum of covalent radii plus a tolerance), or
   from a `fix reaxff/bonds` or `dump local` file. The last two are updated every frame and
   compared with the first frame. Distance bonds are a geometric guess.

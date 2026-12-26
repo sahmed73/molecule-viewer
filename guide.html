@@ -54,14 +54,14 @@
           <tbody>
             <tr><td>LAMMPS data</td><td>Atom styles full, molecular, atomic, and charge. Elements are guessed from the masses.</td></tr>
             <tr><td>LAMMPS dump</td><td>Text dumps with <code>id</code>, <code>type</code> or <code>element</code>, and positions (<code>x y z</code>, <code>xs ys zs</code>, <code>xu yu zu</code>, or <code>xsu ysu zsu</code>). Works with or without a data file.</td></tr>
-            <tr><td>Bond files</td><td><code>fix reaxff/bonds</code> output, or a <code>dump local</code> file with <code>batom1</code> and <code>batom2</code> columns.</td></tr>
+            <tr><td>Bond files</td><td><code>fix reaxff/bonds</code> output, or a <code>dump local</code> file with <code>batom1</code> and <code>batom2</code> columns. Large files are read one step at a time. If positions are written more often than bonds, the latest earlier bonds are shown, and the step is named.</td></tr>
             <tr><td>XYZ, extended XYZ</td><td>One or many frames. Extended XYZ can carry the box and extra columns.</td></tr>
             <tr><td>CIF, POSCAR, CONTCAR</td><td>CIF symmetry is applied to fill one unit cell. Check the result for disordered structures.</td></tr>
             <tr><td>Gaussian cube</td><td>Atoms plus orbital or density surfaces.</td></tr>
             <tr><td>PDB, MOL, SDF</td><td>Bonds come from the file. In PDB files without them, 3Dmol.js guesses.</td></tr>
           </tbody>
         </table>
-        <p>If a LAMMPS file only numbers its atom types, set the elements under Atom types in the Open panel. The limit is 200,000 atoms per frame. Above 20,000 atoms the viewer switches to its fast renderer. Large dumps are read one frame at a time.</p>
+        <p>If a LAMMPS file only numbers its atom types, set the elements under Atom types in the Open panel. The limit is 200,000 atoms per frame. Above 20,000 atoms the viewer switches to its fast renderer. There is no fixed size limit for dumps, bond files, and XYZ trajectories: they are read one frame at a time, so a file of several gigabytes needs little memory. Opening one takes a while because the whole file is scanned once. Files opened from a web address are limited to 300 MB, because the browser has to hold them.</p>
 
         <h2 id="reactions">Bonds and reactions</h2>
         <p>Under Analyze, choose where bonds come from. With distances, two atoms are bonded when they are closer than the sum of their covalent radii plus a tolerance you can change. This is a geometric guess. It knows nothing about bond order or electronic structure. Metal–metal contacts are not drawn when other elements are present.</p>

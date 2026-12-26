@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
 import {cellFromBounds, cartesian, measure, parseDump} from '../assets/molecule-analysis.mjs?v=7';
-import {cellVolume, cellWidths, minimumImage, unwrapChain, neighborPairs, guessBonds, wholeMolecules, fragments, createBondTracker, pairKey, parseBondFile} from '../assets/molecule-bonds.mjs?v=1';
-import {parseXyz, parseCif, parsePoscar, parseCube, symmetryOperation, cellFromParameters, structureFromFrame, elementFromMass, cleanElement} from '../assets/molecule-formats.mjs?v=1';
-import {createRdf, unwrapFrames, meanSquaredDisplacement, niceTicks, lineChart, toCsv, scaleColor, categoryColor} from '../assets/molecule-plots.mjs?v=1';
+import {cellVolume, cellWidths, minimumImage, unwrapChain, neighborPairs, guessBonds, wholeMolecules, fragments, createBondTracker, pairKey, parseBondFile, indexBondFile, readBondFrame, bondStepFor} from '../assets/molecule-bonds.mjs?v=2';
+import {parseXyz, indexXyz, readXyzFrame, parseCif, parsePoscar, parseCube, symmetryOperation, cellFromParameters, structureFromFrame, elementFromMass, cleanElement} from '../assets/molecule-formats.mjs?v=2';
+import {createRdf, unwrapFrames, meanSquaredDisplacement, niceTicks, lineChart, toCsv, scaleColor, categoryColor} from '../assets/molecule-plots.mjs?v=2';
 
 const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} is not close to ${b}`);
 let seed = 7; const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -57,11 +57,36 @@ const [before, after] = [['0-1'], ['1-2']];
 assert.deepEqual(tracker.events.map(e => `${e.type} ${e.i}-${e.j} @${e.frame} t${e.timestep}`).sort(), ['broken 0-1 @7 t70', 'formed 1-2 @7 t70']);
 
 // Bond files.
-const reax = parseBondFile('# Timestep 0\n#\n# Number of particles 3\n# id type nb id_1...id_nb mol bo_1...bo_nb abo nlp q\n1 1 1 2 0 0.9 0.9 0 0\n2 2 2 1 3 0 0.9 0.8 1.7 0 0\n3 1 1 2 0 0.8 0.8 0 0\n# Timestep 100\n1 1 0 0 0 0 0\n2 2 1 3 0 0.8 0.8 0 0\n3 1 1 2 0 0.8 0.8 0 0\n');
-assert.deepEqual([...reax], [[0, [[1, 2], [2, 3]]], [100, [[2, 3]]]]);
+const reaxText = '# Timestep 0\n#\n# Number of particles 3\n# id type nb id_1...id_nb mol bo_1...bo_nb abo nlp q\n1 1 1 2 0 0.9 0.9 0 0\n2 2 2 1 3 0 0.9 0.8 1.7 0 0\n3 1 1 2 0 0.8 0.8 0 0\n# Timestep 100\n1 1 0 0 0 0 0\n2 2 1 3 0 0.8 0.8 0 0\n3 1 1 2 0 0.8 0.8 0 0\n', reax = parseBondFile(reaxText);
+assert.deepEqual([...reax], [[0, [[1, 2, 0.9], [2, 3, 0.8]]], [100, [[2, 3, 0.8]]]]);
 const local = parseBondFile('ITEM: TIMESTEP\n5\nITEM: NUMBER OF ENTRIES\n2\nITEM: BOX BOUNDS pp pp pp\n0 1\n0 1\n0 1\nITEM: ENTRIES index c_1[1] c_1[2] c_1[3]\n1 1 4 5\n2 1 6 7\n');
 assert.deepEqual([...local], [[5, [[4, 5], [6, 7]]]]);
 assert.throws(() => parseBondFile('hello'), /No bond frames/);
+// Reading by step gives the same bonds, wherever the file happens to be cut into chunks.
+const localText = [5, 10].map(step => `ITEM: TIMESTEP\n${step}\nITEM: NUMBER OF ENTRIES\n1\nITEM: BOX BOUNDS pp pp pp\n0 1\n0 1\n0 1\nITEM: ENTRIES batom1 batom2\n1 ${step}\n`).join('');
+for (const text of [reaxText, reaxText.replaceAll('\n', ' \r\n'), localText]) {
+  const file = new Blob([text]), whole = parseBondFile(text);
+  for (const size of [7, 16, 33, 50, 1000]) {
+    const frames = await indexBondFile(file, () => {}, size), read = new Map();
+    for (const frame of frames) read.set(frame.step, await readBondFrame(file, frame));
+    assert.deepEqual([...read], [...whole]);
+  }
+}
+await assert.rejects(indexBondFile(new Blob(['hello'])), /No bond frames/);
+const sparse = [0, 1000, 2000].map(step => ({step}));
+assert.deepEqual([-5, 0, 250, 1000, 2250, 3000].map(step => bondStepFor(sparse, step)), [-1, 0, 0, 1, 2, -1]);
+
+// Large XYZ files are read by frame and give the same result as reading them whole.
+const movie = [0, 1, 2].map(k => `2\nLattice="9 0 0 0 9 0 0 0 9" Properties=species:S:1:pos:R:3:q:R:1${k ? ` step=${k * 50}` : ''}\nO 1 1 ${k} -0.${k}\nH 1 2 ${k} 0.${k}\n`);
+for (const text of [movie.join(''), movie.join('\n').replaceAll('\n', '\r\n'), movie.join('').trimEnd(), movie.join('') + '2\ncut off\nO 1 1 1 0\n']) {
+  const whole = parseXyz(movie.join(''));
+  for (const size of [5, 17, 64, 5000]) {
+    const file = new Blob([text]), offsets = await indexXyz(file, () => {}, size);
+    assert.equal(offsets.length, 3);
+    for (const k of [0, 1, 2]) { const {elements, ...frame} = await readXyzFrame(file, offsets, k); assert.deepEqual(frame, whole.frames[k]); assert.deepEqual(elements, whole.elements); }
+  }
+}
+await assert.rejects(indexXyz(new Blob(['hello\nthere\n'])), /count|atoms/i);
 
 // Dump columns, with or without a type column, and opening a dump alone.
 const dump = (columns, rows) => parseDump(`ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n${rows.length}\nITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\nITEM: ATOMS ${columns}\n${rows.join('\n')}\n`)[0];

@@ -1,5 +1,5 @@
 // Radial distribution functions, mean squared displacement, and the small charts that show them.
-import {cellVolume, cellWidths, minimumImage, neighborPairs} from './molecule-bonds.mjs?v=1';
+import {cellVolume, cellWidths, minimumImage, neighborPairs} from './molecule-bonds.mjs?v=2';
 
 // g(r) between two groups of atoms, averaged over frames. frames: [{positions, cell}]; groupA/groupB: arrays of 0/1 per atom.
 export function createRdf(groupA, groupB, {bins = 150, rMax = null} = {}) {

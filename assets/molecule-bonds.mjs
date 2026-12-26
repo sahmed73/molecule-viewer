@@ -233,12 +233,59 @@ export function parseBondFile(text) {
       if (!current || !line.trim() || line.trim().startsWith('#')) continue;
       const row = line.trim().split(/\s+/).map(Number), id = row[0], count = row[2];
       if (!Number.isSafeInteger(id) || !Number.isSafeInteger(count) || count < 0 || row.length < 3 + count) throw new Error('Invalid row in the bond file.');
-      for (const other of row.slice(3, 3 + count)) {
-        const key = pairKey(id, other);
-        if (!seen.has(key)) { seen.add(key); current.push([id, other]); }
+      // Row: id type nb id_1…id_nb mol bo_1…bo_nb abo nlp q
+      for (let k = 0; k < count; k++) {
+        const other = row[3 + k], order = row[4 + count + k], key = pairKey(id, other);
+        if (!seen.has(key)) { seen.add(key); current.push(Number.isFinite(order) ? [id, other, order] : [id, other]); }
       }
     }
   }
   if (!steps.size) throw new Error('No bond frames found. Use fix reaxff/bonds output or a dump local file with batom1 and batom2.');
   return steps;
+}
+
+// Finds every step of a bond file without holding the file in memory. Returns {step, start, end} sorted by step; if a
+// restarted run wrote a step twice, the later one counts.
+export async function indexBondFile(file, progress = () => {}, chunkSize = 8 * 1024 * 1024) {
+  const found = [], decoder = new TextDecoder('latin1');
+  let tail = new Uint8Array(0), waiting = null;
+  for (let start = 0; start < file.size; start += chunkSize) {
+    const chunk = new Uint8Array(await file.slice(start, start + chunkSize).arrayBuffer());
+    const bytes = new Uint8Array(tail.length + chunk.length); bytes.set(tail); bytes.set(chunk, tail.length);
+    const base = start - tail.length, last = start + chunkSize >= file.size;
+    const complete = last ? bytes.length : bytes.lastIndexOf(10) + 1;
+    // Only lines that begin with # or I can start a step.
+    for (const first of [35, 73]) {
+      for (let i = bytes.indexOf(first); i >= 0 && i < complete; i = bytes.indexOf(first, i + 1)) {
+        if (i > 0 && bytes[i - 1] !== 10) continue;
+        const line = decoder.decode(bytes.subarray(i, Math.min(i + 80, complete)));
+        const match = first === 35 ? line.match(/^#\s*Timestep\s+(\d+)/i) : line.match(/^ITEM: TIMESTEP\s*?\r?\n\s*(\d+)/);
+        if (match) found.push({step: Number(match[1]), start: base + i});
+        // The step number of a dump is on the next line, which may be in the next chunk.
+        else if (first === 73 && /^ITEM: TIMESTEP\s*$/.test(line)) waiting = base + i;
+      }
+    }
+    tail = bytes.slice(waiting === null ? complete : waiting - base); waiting = null;
+    progress(Math.min(start + chunk.length, file.size), file.size);
+  }
+  if (!found.length) throw new Error('No bond frames found. Use fix reaxff/bonds output or a dump local file with batom1 and batom2.');
+  found.sort((a, b) => a.start - b.start);
+  const steps = new Map();
+  found.forEach((frame, k) => steps.set(frame.step, {...frame, end: found[k + 1]?.start ?? file.size}));
+  return [...steps.values()].sort((a, b) => a.step - b.step);
+}
+
+export async function readBondFrame(file, frame) {
+  if (frame.end - frame.start > 100000000) throw new Error('A single step of the bond file exceeds 100 MB.');
+  return parseBondFile(await file.slice(frame.start, frame.end).text()).get(frame.step);
+}
+
+// Which bond step belongs to a trajectory step. Bonds are often written less often than positions, so the latest
+// earlier step is used, but never one that is older than the usual spacing. Returns an index, or -1.
+export function bondStepFor(frames, step) {
+  let low = 0, high = frames.length - 1, at = -1;
+  while (low <= high) { const mid = (low + high) >> 1; if (frames[mid].step <= step) { at = mid; low = mid + 1; } else high = mid - 1; }
+  if (at < 0 || frames[at].step === step) return at;
+  if (at < frames.length - 1) return at;
+  return frames.length > 1 && step - frames[at].step < frames[at].step - frames[at - 1].step ? at : -1;
 }

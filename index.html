@@ -230,9 +230,13 @@
                     <label for="molecule-bond-tolerance">Distance tolerance <output id="molecule-bond-tolerance-value">0.40 Å</output></label>
                     <input id="molecule-bond-tolerance" type="range" min="0.1" max="0.8" step="0.05" value="0.4">
                   </div>
+                  <div id="molecule-bond-order-row" hidden>
+                    <label for="molecule-bond-order">Bond order at least <output id="molecule-bond-order-value">all in file</output></label>
+                    <input id="molecule-bond-order" type="range" min="0" max="1" step="0.05" value="0">
+                  </div>
                   <label for="molecule-bond-file">Bond file (optional)</label>
                   <input id="molecule-bond-file" type="file">
-                  <small class="tip" data-for="label-bonds">From distances: two atoms are bonded when they are closer than the sum of their covalent radii plus the tolerance. Metal–metal contacts are skipped when other elements are present. This is a geometric guess, not a bond order. Bond files: fix reaxff/bonds output, or a dump local file with batom1 and batom2.</small>
+                  <small class="tip" data-for="label-bonds">From distances: two atoms are bonded when they are closer than the sum of their covalent radii plus the tolerance. Metal–metal contacts are skipped when other elements are present. This is a geometric guess, not a bond order. Bond files: fix reaxff/bonds output, or a dump local file with batom1 and batom2. The file already leaves out bonds below the cutoff set in LAMMPS; the slider can only raise it.</small>
                 </fieldset>
                 <fieldset id="molecule-reactions" class="molecule-appearance" data-modes="3d" hidden>
                   <legend id="label-reactions">Reactions</legend>
@@ -591,7 +595,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=14"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=15"></script>
       </div>
     </main>
 

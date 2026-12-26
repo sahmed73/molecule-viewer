@@ -39,6 +39,11 @@ export function structure(atoms, cell) {
 }
 
 // XYZ with one or many frames, including extended XYZ Lattice and Properties. Frames use the same shape as LAMMPS dump frames.
+const stepOf = comment => {
+  const step = comment.match(/(?:^|\s)(?:step|timestep|time|frame)\s*[=:]?\s*(-?[\d.]+(?:e[-+]?\d+)?)/i)?.[1];
+  return step === undefined ? null : Number(step);
+};
+
 export function parseXyz(text) {
   const lines = text.split(/\r?\n/), frames = [];
   let elements = null, total = 0, i = 0;
@@ -77,11 +82,50 @@ export function parseXyz(text) {
     if (elements && (elements.length !== count || elements.some((elem, k) => elem !== names[k]))) throw new Error('Every XYZ frame must have the same atoms in the same order.');
     elements = names; total += count;
     if (total > 20e6) throw new Error('This XYZ trajectory is too large to hold in memory.');
-    const step = comment.match(/(?:^|\s)(?:step|timestep|time|frame)\s*[=:]?\s*(-?[\d.]+(?:e[-+]?\d+)?)/i)?.[1];
-    frames.push({timestep: step === undefined ? frames.length : Number(step), cell, atoms, props});
+    frames.push({timestep: stepOf(comment) ?? frames.length, cell, atoms, props});
   }
   if (!frames.length) throw new Error('No atoms found in this XYZ file.');
   return {elements, frames};
+}
+
+// Start of every frame of an XYZ trajectory, found without holding the file in memory.
+export async function indexXyz(file, progress = () => {}, chunkSize = 8 * 1024 * 1024) {
+  const offsets = [], decoder = new TextDecoder('latin1');
+  let skip = 0, line = '', start = 0;                          // lines left in this frame; start of an unfinished count line
+  for (let from = 0; from < file.size; from += chunkSize) {
+    const bytes = new Uint8Array(await file.slice(from, from + chunkSize).arrayBuffer());
+    let at = 0;
+    while (at < bytes.length) {
+      const newline = bytes.indexOf(10, at), end = newline < 0 ? bytes.length : newline;
+      if (skip) { if (newline >= 0) skip--; }
+      else {
+        if (!line) start = from + at;
+        line += decoder.decode(bytes.subarray(at, end));
+        if (line.length > 1000) throw new Error('Invalid atom count in the XYZ file.');
+        if (newline >= 0) {
+          if (line.trim()) { const count = Number(line.trim()); checkCount(count); offsets.push(start); skip = count + 1; }
+          line = '';
+        }
+      }
+      at = end + 1;
+    }
+    progress(Math.min(from + bytes.length, file.size), file.size);
+  }
+  // A last frame that was cut off, as in a run that is still going, is left out. Its last line may lack a newline.
+  if (skip > 1 || (skip === 1 && (await file.slice(-1).text()) === '\n')) offsets.pop();
+  if (!offsets.length) throw new Error('No complete frames found in this XYZ file.');
+  return offsets;
+}
+
+export async function readXyzFrame(file, offsets, index) {
+  const start = offsets[index], end = offsets[index + 1] ?? file.size;
+  let text = await file.slice(start, Math.min(end, start + 100000000)).text();
+  const count = Number(text.slice(0, text.indexOf('\n')).trim());
+  if (index === offsets.length - 1) text = text.split('\n', count + 2).join('\n');
+  const {elements, frames: [frame]} = parseXyz(text);
+  // Without a step in the comment line, frames are numbered.
+  const step = stepOf(text.split('\n', 2)[1]);
+  return {...frame, elements, timestep: step ?? index};
 }
 
 export function cellFromParameters(a, b, c, alpha, beta, gamma) {

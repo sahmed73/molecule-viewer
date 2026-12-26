@@ -4,9 +4,9 @@ import {drawLabelCanvas, labelFonts} from './molecule-labels.mjs';
 import {bondList, preferProjection, projectionLayout, rdkitLayout, cartoonSvg, loadRDKit, rdkitDrawing, structureMolblock} from './molecule-cartoon.mjs?v=4';
 import {moleculeGeometry, lightDirection, atomAt} from './molecule-scene.mjs?v=2';
 import {cellFromBounds, cartesian, fractional, wrapPosition, measure, indexDump, readDumpFrame, structureFacts, formulaCounts, formulaMass, hillFormula, elementSymbol} from './molecule-analysis.mjs?v=7';
-import {guessBonds, wholeMolecules, fragments, unwrapChain, minimumImage, createBondTracker, pairKey, keyPair, parseBondFile} from './molecule-bonds.mjs?v=1';
-import {parseXyz, parseCif, parsePoscar, parseCube, structure, structureFromFrame, elementFromMass, knownElement, cleanElement, detectFormat, fileAddress, maxAtoms} from './molecule-formats.mjs?v=1';
-import {createRdf, meanSquaredDisplacement, lineChart, toCsv, scaleColor, colorScales, categoryColor} from './molecule-plots.mjs?v=1';
+import {guessBonds, wholeMolecules, fragments, unwrapChain, minimumImage, createBondTracker, pairKey, keyPair, indexBondFile, readBondFrame, bondStepFor} from './molecule-bonds.mjs?v=2';
+import {parseXyz, indexXyz, readXyzFrame, parseCif, parsePoscar, parseCube, structure, structureFromFrame, elementFromMass, knownElement, cleanElement, detectFormat, fileAddress, maxAtoms} from './molecule-formats.mjs?v=2';
+import {createRdf, meanSquaredDisplacement, lineChart, toCsv, scaleColor, colorScales, categoryColor} from './molecule-plots.mjs?v=2';
 
 export const animationWidths = [640, 960, 1280, 1920, 2560, 3840];
 export const videoFrameRates = [24, 30, 60];
@@ -65,7 +65,8 @@ export function parseLammps(text) {
     if (sectionName) {
       section = sectionName;
       if (section === 'Atoms') {
-        style = comment.trim().split(/\s+/)[0] || 'full';
+        // Accelerated styles write a suffix, as in full/kk.
+        style = (comment.trim().split(/\s+/)[0] || 'full').replace(/\/(kk|omp|intel|gpu|opt)$/, '');
         if (!['full', 'molecular', 'atomic', 'charge'].includes(style)) {
           throw new Error(`Unsupported atom style “${style}”. Use full, molecular, atomic, or charge.`);
         }
@@ -981,7 +982,7 @@ if (typeof document !== 'undefined') {
   }
 
   const frameCount = () => indexedDump ? indexedDump.offsets.length : trajectory.length;
-  const readFrame = (index, source = indexedDump) => source ? readDumpFrame(source.file, source.offsets, index) : trajectory[index];
+  const readFrame = (index, source = indexedDump) => source ? (source.xyz ? readXyzFrame : readDumpFrame)(source.file, source.offsets, index) : trajectory[index];
   // Jmol colors for metals that 3Dmol leaves in its “unknown” pink.
   const metalColors = {Al: 0xbfa6a6, Sc: 0xe6e6e6, V: 0xa6a6ab, Co: 0xf090a0, Ga: 0xc28f8f, Ge: 0x668f8f, As: 0xbd80e3, Se: 0xffa100, Y: 0x94ffff, Zr: 0x94e0e0, Nb: 0x73c2c9, Mo: 0x54b5b5, Ru: 0x248f8f, Rh: 0x0a7d8c, Pd: 0x006985, Cd: 0xffd98f, In: 0xa67573, Sn: 0x668080, Sb: 0x9e63b5, Te: 0xd47a00, La: 0x70d4ff, Ce: 0xffffc7, Hf: 0x4dc2ff, Ta: 0x4da6ff, W: 0x2194d6, Re: 0x267dab, Os: 0x266696, Ir: 0x175487, Pt: 0xd0d0e0, Hg: 0xb8b8d0, Pb: 0x575961, Bi: 0x9e4fb5, U: 0x008fff};
   const defaultColor = elem => colorHex(window.$3Dmol?.elementColors?.defaultColors?.[elementSymbol(elem)] ?? metalColors[elementSymbol(elem)] ?? 0xff1493);
@@ -1002,12 +1003,36 @@ if (typeof document !== 'undefined') {
       return guessBonds(modelAtoms.map(atom => elementSymbol(atom.elem)), positions, cell, Number($('molecule-bond-tolerance').value)).map(([i, j]) => [i, j, orders.get(pairKey(i, j)) ?? 1]);
     }
     if (mode === 'bondfile' && bondFile) {
-      const listed = bondFile.steps.get(step ?? [...bondFile.steps.keys()][0]);
-      if (!listed) throw new Error(`the bond file has no bonds for step ${step}.`);
-      const at = new Map(modelAtoms.map((atom, index) => [atom.serial, index]));
-      return listed.map(([a, b]) => { const i = at.get(a), j = at.get(b); if (i === undefined || j === undefined) throw new Error('the bond file has atom IDs that are not in this structure.'); return [i, j, 1]; });
+      const listed = bondFile.loaded.get(bondIndex(step));
+      if (!listed) throw new Error('the bonds of this step are not loaded.');
+      return bondFilePairs(listed);
     }
     return basePairs;
+  }
+
+  // The step of the bond file that goes with a step of the trajectory.
+  function bondIndex(step) {
+    const index = step == null ? 0 : bondStepFor(bondFile.frames, step);
+    if (index < 0) throw new Error(`the bond file has no bonds for step ${step}. It covers steps ${bondFile.frames[0].step} to ${bondFile.frames.at(-1).step}.`);
+    return index;
+  }
+  // Bond files are read one step at a time; pairsFor needs its step loaded first.
+  async function loadBondStep(step) {
+    if ($('molecule-bonds').value !== 'bondfile' || !bondFile) return;
+    const source = bondFile, index = bondIndex(step);
+    if (source.loaded.has(index)) return;
+    const pairs = await readBondFrame(source.file, source.frames[index]);
+    if (source.loaded.size >= 8) source.loaded.delete(source.loaded.keys().next().value);
+    source.loaded.set(index, pairs);
+  }
+  function bondFilePairs(listed) {
+    const at = new Map(modelAtoms.map((atom, index) => [atom.serial, index])), least = Number($('molecule-bond-order').value);
+    // Bond files without orders (dump local) are never filtered. Orders set only what is drawn as connected, not double bonds.
+    return listed.filter(([, , order]) => order === undefined || order >= least).map(([a, b]) => {
+      const i = at.get(a), j = at.get(b);
+      if (i === undefined || j === undefined) throw new Error('the bond file has atom IDs that are not in this structure.');
+      return [i, j, 1];
+    });
   }
 
   // Puts one frame on screen: its bonds, then the chosen coordinates. Bonds that would cross the whole box are not drawn.
@@ -1056,8 +1081,12 @@ if (typeof document !== 'undefined') {
         const first = index === 0 ? frame : await readFrame(0, source);
         if (request !== frameRequest || source !== indexedDump) return false;
         const firstRows = frameRows(first);
+        await loadBondStep(first.timestep);
+        if (request !== frameRequest || source !== indexedDump) return false;
         referenceKeys = keysOf(pairsFor(firstRows.map(row => first.atoms[row].wrapped), first.cell, first.timestep));
       }
+      await loadBondStep(frame.timestep);
+      if (request !== frameRequest || source !== indexedDump) return false;
       placeAtoms({cell: frame.cell, wrapped, unwrapped: frame.atoms.every(atom => atom.unwrapped) ? rows.map(row => frame.atoms[row].unwrapped) : null, step: frame.timestep});
       if (changesOn()) {
         const now = keysOf(bondPairs);
@@ -1072,8 +1101,11 @@ if (typeof document !== 'undefined') {
       $('molecule-frame').value = index;
       const {formed, broken} = bondChanges;
       $('molecule-frame-value').textContent = `${index + 1} / ${frameCount()} · step ${frame.timestep}`;
+      const bondStep = $('molecule-bonds').value === 'bondfile' && bondFile ? bondFile.frames[bondIndex(frame.timestep)].step : frame.timestep;
+      $('molecule-frame-value').textContent += bondStep === frame.timestep ? '' : ` (bonds from step ${bondStep})`;
       $('molecule-change-count').textContent = changesOn() ? `${formed.length} formed · ${broken.length} broken` : '';
       applyStyle(viewer.getModel()); updateMeasurement(); moveChartMarker();
+      if (reactive() && (!trajectoryTimer || modelAtoms.length <= 5000)) showFacts(currentFacts());
       return true;
     } catch (error) {
       if (request === frameRequest) { stopTrajectory(); $('molecule-frame').value = displayedFrame; message(`Could not show frame ${index + 1}: ${error.message}`, true); }
@@ -1082,12 +1114,14 @@ if (typeof document !== 'undefined') {
   }
 
   // Applies a change of bond rule, coordinates, or elements to whatever is on screen.
-  function refreshStructure() {
+  async function refreshStructure({sameBonds = false} = {}) {
     if (!hasModel) return;
-    resetReference(); bondEvents = []; showBondEvents();
+    if (!sameBonds) { resetReference(); bondEvents = []; showBondEvents(); }
     if (frameCount()) return setFrame(displayedFrame);
     try {
-      const cell = box?.cell || null;
+      const cell = box?.cell || null, current = loadId;
+      await loadBondStep(null);
+      if (current !== loadId) return;
       placeAtoms({cell, wrapped: modelAtoms.map(a => a.wrapped || [a.x, a.y, a.z]), unwrapped: modelAtoms.every(a => a.unwrapped) ? modelAtoms.map(a => a.unwrapped) : null, step: null});
       structureVersion++;
       applyStyle(viewer.getModel()); updateMeasurement(); showFacts(currentFacts());
@@ -1136,7 +1170,7 @@ if (typeof document !== 'undefined') {
         input.value = symbol;
         for (const atom of modelAtoms) if (atom.lammpsType === type) atom.elem = symbol || 'X';
         if (!elementColors.has(symbol || 'X')) elementColors.set(symbol || 'X', defaultColor(symbol || 'X'));
-        showElementColors(); showLabelColors(); updateGroups(); refreshStructure(); showFacts(currentFacts());
+        showElementColors(); showLabelColors(); updateGroups(); refreshStructure().then(() => showFacts(currentFacts()));
       });
       label.append(`Type ${type}`, input);
       return label;
@@ -1233,6 +1267,7 @@ if (typeof document !== 'undefined') {
     const kind = $('molecule-plot-kind').value;
     $('molecule-plot-groups').hidden = kind === 'time'; $('molecule-group-b-row').hidden = kind !== 'rdf'; $('molecule-rdf-row').hidden = kind !== 'rdf';
     $('molecule-bond-tolerance-row').hidden = $('molecule-bonds').value !== 'distance';
+    $('molecule-bond-order-row').hidden = $('molecule-bonds').value !== 'bondfile';
     $('molecule-reactions').hidden = frameCount() < 2;
     $('molecule-plots').hidden = !(frameCount() > 1 || box?.cell);
   }
@@ -1299,16 +1334,35 @@ if (typeof document !== 'undefined') {
     const name = i => `${elementSymbol(modelAtoms[i]?.elem)}${modelAtoms[i]?.serial ?? i + 1}`;
     $('molecule-event-list').replaceChildren(...bondEvents.slice(0, 200).map(event => {
       const item = document.createElement('li'), button = document.createElement('button');
-      button.type = 'button'; button.className = event.type; button.textContent = `Frame ${event.frame + 1}: ${name(event.i)}–${name(event.j)} ${event.type}`;
+      button.type = 'button'; button.className = event.type; button.textContent = `Frame ${event.frame + 1}: ${name(event.i)}–${name(event.j)} ${event.type}`; button.title = `Step ${event.timestep}`;
       button.addEventListener('click', () => { stopTrajectory(); setFrame(event.frame); });
       item.append(button); return item;
     }));
     $('molecule-events-save').hidden = !bondEvents.length;
   }
+  // With a bond file, every step it has within the trajectory is compared; positions are not needed.
+  async function trackBondFile(tracker) {
+    const current = loadId, source = bondFile, steps = [];
+    stopTrajectory();
+    message('Looking for bond changes…');
+    if (indexedDump?.xyz) for (let i = 0; i < frameCount(); i++) steps.push((await readFrame(i)).timestep);
+    else if (indexedDump) for (const offset of indexedDump.offsets) steps.push(Number((await indexedDump.file.slice(offset, offset + 64).text()).split(/\r?\n/)[1]));
+    else steps.push(...trajectory.map(frame => frame.timestep));
+    const inside = source.frames.filter(frame => frame.step >= steps[0] && frame.step <= steps.at(-1));
+    if (!inside.length) throw new Error('The bond file and the trajectory have no steps in common.');
+    let at = 0, shown = performance.now();
+    for (const [done, frame] of inside.entries()) {
+      while (at < steps.length - 1 && steps[at] < frame.step) at++;
+      tracker.add(keysOf(bondFilePairs(await readBondFrame(source.file, frame))), {frame: at, timestep: frame.step});
+      if (current !== loadId || source !== bondFile) throw new Error('Cancelled because another file was opened.');
+      if (performance.now() - shown > 200) { shown = performance.now(); message(`Looking for bond changes: ${Math.round((done + 1) / inside.length * 100)}%…`); }
+    }
+  }
   async function findBondChanges() {
     if (!reactive()) throw new Error('Bonds are fixed. Set Bonds to “From distances” or load a bond file first.');
     const persist = Math.max(1, Math.round(Number($('molecule-event-persist').value)) || 1), tracker = createBondTracker(persist);
-    await eachFrame(Array.from({length: frameCount()}, (_, i) => i), 'Looking for bond changes', (frame, rows, index) =>
+    if ($('molecule-bonds').value === 'bondfile') await trackBondFile(tracker);
+    else await eachFrame(Array.from({length: frameCount()}, (_, i) => i), 'Looking for bond changes', (frame, rows, index) =>
       tracker.add(keysOf(pairsFor(rows.map(row => frame.atoms[row].wrapped), frame.cell, frame.timestep)), {frame: index, timestep: frame.timestep}));
     bondEvents = tracker.events; showBondEvents();
     message(bondEvents.length ? `Found ${bondEvents.length.toLocaleString()} bond changes that last at least ${persist} frame${persist === 1 ? '' : 's'}.${bondEvents.length > 200 ? ' The list shows the first 200; the CSV has all.' : ''}` : 'No lasting bond changes found.');
@@ -1643,7 +1697,7 @@ if (typeof document !== 'undefined') {
   });
   $('molecule-frame').addEventListener('input', event => setFrame(Number(event.target.value)));
   $('molecule-play').addEventListener('click', () => {
-    if (trajectoryTimer) return stopTrajectory();
+    if (trajectoryTimer) { stopTrajectory(); if (reactive()) showFacts(currentFacts()); return; }
     startTrajectory();
   });
   function startTrajectory() {
@@ -1657,12 +1711,13 @@ if (typeof document !== 'undefined') {
     }, 1000 / Number($('molecule-play-speed').value));
   }
   $('molecule-play-speed').addEventListener('change', () => { if (trajectoryTimer) startTrajectory(); });
-  $('molecule-wrap').addEventListener('change', refreshStructure);
+  $('molecule-wrap').addEventListener('change', () => refreshStructure({sameBonds: true}));
   $('molecule-periodic').addEventListener('change', () => updateMeasurement());
 
   $('molecule-bonds').addEventListener('change', () => { updateAnalysis(); refreshStructure(); });
   $('molecule-bond-tolerance').addEventListener('input', () => { $('molecule-bond-tolerance-value').textContent = `${Number($('molecule-bond-tolerance').value).toFixed(2)} Å`; refreshStructure(); });
-  $('molecule-bond-changes').addEventListener('change', refreshStructure);
+  $('molecule-bond-changes').addEventListener('change', () => refreshStructure({sameBonds: true}));
+  $('molecule-bond-order').addEventListener('input', () => { $('molecule-bond-order-value').textContent = Number($('molecule-bond-order').value) ? Number($('molecule-bond-order').value).toFixed(2) : 'all in file'; refreshStructure(); });
   $('molecule-bond-file').addEventListener('change', async event => { const files = [...event.target.files]; event.target.value = ''; if (files.length) await openFiles(files); });
   const run = (button, action) => button.addEventListener('click', async () => {
     button.disabled = true;
@@ -1851,7 +1906,8 @@ if (typeof document !== 'undefined') {
   async function loadStructure(file, format) {
     const current = ++loadId;
     clearExample();
-    if (file.size > 200_000_000) throw new Error('Choose a file under 200 MB.');
+    if (format === 'xyz' && file.size > 100_000_000) return loadLargeXyz(file, current);
+    if (file.size > 200_000_000) throw new Error('A single structure must be under 200 MB. Trajectories (dump or XYZ) and bond files can be larger.');
     message(`Reading ${file.name}…`);
     const text = await file.text();
     if (current !== loadId) throw new Error('Loading cancelled.');
@@ -1859,7 +1915,7 @@ if (typeof document !== 'undefined') {
     if (format === 'lammps') show(parseLammps(text), 'lammps', file.name, {fromData: true});
     else if (format === 'xyz') {
       const {elements, frames} = parseXyz(text), first = frames[0];
-      show(structure(first.atoms.map((atom, i) => ({id: atom.id, type: atom.type, elem: elements[i], position: atom.wrapped, unwrapped: atom.unwrapped})), first.cell), 'lammps', file.name, {bonds: 'distance'});
+      showXyz(first, elements, file.name);
       if (frames.length > 1 || Object.keys(first.props).length) { await loadTrajectory(frames); message(`${file.name}: ${modelAtoms.length.toLocaleString()} atoms, ${frames.length.toLocaleString()} frames.`); }
     } else if (format === 'cif' && !/^_atom_site\./m.test(text)) show(parseCif(text), 'lammps', file.name, {bonds: 'distance', wrap: 'wrapped'});
     else if (format === 'poscar') show(parsePoscar(text), 'lammps', file.name, {bonds: 'distance', wrap: 'wrapped'});
@@ -1872,6 +1928,24 @@ if (typeof document !== 'undefined') {
       await setRenderer(); drawCube();
     } else show(text, format, file.name);
     if ($('molecule-drawing').value === '2d') await draw2DFromModel(current);
+  }
+
+  const showXyz = (frame, elements, label) => show(structure(frame.atoms.map((atom, i) => ({id: atom.id, type: atom.type, elem: elements[i], position: atom.wrapped, unwrapped: atom.unwrapped})), frame.cell), 'lammps', label, {bonds: 'distance'});
+  // Large XYZ trajectories are read one frame at a time, like dumps.
+  async function loadLargeXyz(file, current) {
+    const offsets = await indexXyz(file, (done, total) => {
+      if (current !== loadId) throw new Error('Loading cancelled.');
+      message(`Indexing ${file.name}: ${Math.floor(done / total * 100)}%`);
+    });
+    const first = await readXyzFrame(file, offsets, 0);
+    if (current !== loadId) throw new Error('Loading cancelled.');
+    $('molecule-file-kind').value = '';
+    showXyz(first, first.elements, file.name);
+    indexedDump = {file, offsets, xyz: true};
+    showPlayback(offsets.length);
+    if (!await setFrame(0)) return;
+    updateColorOptions();
+    message(`${file.name}: ${modelAtoms.length.toLocaleString()} atoms, ${offsets.length.toLocaleString()} frames.`);
   }
 
   // A dump follows the loaded data file when the atoms match; otherwise it opens on its own.
@@ -1904,15 +1978,24 @@ if (typeof document !== 'undefined') {
 
   async function loadBonds(file) {
     if (!hasModel) throw new Error('Open the structure or dump first, then its bond file.');
-    if (file.size > 200_000_000) throw new Error('Choose a bond file under 200 MB.');
-    message(`Reading ${file.name}…`);
-    const steps = parseBondFile(await file.text());
-    bondFile = {name: file.name, steps};
+    const current = loadId;
+    const frames = await indexBondFile(file, (done, total) => {
+      if (current !== loadId) throw new Error('Loading cancelled.');
+      message(`Indexing ${file.name}: ${Math.floor(done / total * 100)}%`);
+    });
+    const next = {file, frames, loaded: new Map()};
+    // Read one step now, so a file that does not fit is refused before anything changes.
+    const sample = await readBondFrame(file, frames[0]), known = new Set(modelAtoms.map(atom => atom.serial));
+    if (current !== loadId) throw new Error('Loading cancelled.');
+    if (sample.some(([a, b]) => !known.has(a) || !known.has(b))) throw new Error(`${file.name} has atom IDs that are not in this structure.`);
+    if (frameCount()) { const {timestep} = await readFrame(displayedFrame); if (bondStepFor(frames, timestep) < 0) throw new Error(`${file.name} covers steps ${frames[0].step} to ${frames.at(-1).step}, but this frame is step ${timestep}.`); }
+    bondFile = next;
     $('molecule-bonds').querySelector('option[value="bondfile"]').disabled = false;
     $('molecule-bonds').value = 'bondfile';
     updateAnalysis();
-    message(`${file.name}: bonds for ${steps.size.toLocaleString()} steps.`);
+    message(`${file.name}: bonds for ${frames.length.toLocaleString()} step${frames.length === 1 ? '' : 's'}.`);
     await refreshStructure();
+    showFacts(currentFacts());
   }
 
   // Files on the web: read straight into the browser, from sites that allow it.
