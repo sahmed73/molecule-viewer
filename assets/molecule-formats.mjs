@@ -18,12 +18,15 @@ export function elementFromMass(mass) {
   return best;
 }
 export const elementNumber = symbol => elementList.indexOf(symbol) + 1;
+// By atomic number. The mass table skips elements without a standard weight, so its order cannot be used for this.
+const symbols = 'H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U'.split(' ');
+export const elementOfNumber = n => knownElement(symbols[n - 1]) ? symbols[n - 1] : 'X';
 
 const finite = (value, what) => { const n = Number(value); if (value === undefined || value === '' || !Number.isFinite(n)) throw new Error(`Invalid number in ${what}: ${value}`); return n; };
 const checkCount = n => { if (!Number.isSafeInteger(n) || n < 1) throw new Error('Invalid atom count.'); if (n > maxAtoms) throw new Error(`This viewer supports up to ${maxAtoms.toLocaleString('en-US')} atoms.`); };
 
 // Turns row vectors in any orientation into a right-handed cell.
-function makeCell(vectors, origin = [0, 0, 0], periodic) {
+export function makeCell(vectors, origin = [0, 0, 0], periodic) {
   const cell = {origin, vectors, ...(periodic ? {periodic} : {})};
   fractional(cell, origin);
   return cell;
@@ -44,9 +47,27 @@ const stepOf = comment => {
   return step === undefined ? null : Number(step);
 };
 
+// The key=value pairs of an extended XYZ comment line. Numbers become numbers, lists of numbers become arrays, and the
+// energies that ORCA, xtb, and CP2K write in Hartree become eV.
+const hartree = 27.211386245988;
+export function parseComment(comment) {
+  const info = {}, orca = comment.match(/^\s*Coordinates from ORCA-job\s.*\bE\s+(-?\d+\.\d+)/);
+  if (orca) return {energy: Number(orca[1]) * hartree, hartree: true};
+  const xtb = comment.match(/^\s*energy:\s*(-?\d+\.\d+)(?:\s+gnorm:\s*(\S+))?/);
+  if (xtb) return {energy: Number(xtb[1]) * hartree, hartree: true};
+  const cp2k = comment.match(/^\s*i\s*=\s*\d+,.*\bE\s*=\s*(-?\d+\.\d+)/);
+  if (cp2k) { const time = comment.match(/\btime\s*=\s*([\d.]+)/); return {energy: Number(cp2k[1]) * hartree, hartree: true, ...(time ? {'time (fs)': Number(time[1])} : {})}; }
+  for (const [, quoted, bare, double, single, plain] of comment.matchAll(/(?:"([^"]+)"|([^\s="',]+))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g)) {
+    const key = quoted ?? bare; if (/^(lattice|properties|pbc)$/i.test(key) || key === '__proto__') continue;
+    const value = (double ?? single ?? plain).replace(/,$/, '').trim(), parts = value.replace(/^_JSON\s*/, '').replace(/[[\]{},]/g, ' ').trim().split(/\s+/).map(v => v === '' ? NaN : Number(v));
+    info[key] = parts.every(Number.isFinite) ? parts.length === 1 ? parts[0] : parts : value;
+  }
+  return info;
+}
+
 export function parseXyz(text) {
   const lines = text.split(/\r?\n/), frames = [];
-  let elements = null, total = 0, i = 0;
+  let elements = null, total = 0, i = 0, mixed = false;
   while (i < lines.length) {
     if (!lines[i].trim()) { i++; continue; }
     const count = Number(lines[i].trim()); checkCount(count);
@@ -65,6 +86,8 @@ export function parseXyz(text) {
         if (/^species$/i.test(name)) symbolAt = column;
         else if (/^pos$/i.test(name)) xyzAt = column;
         else if (/^[RI]$/i.test(kind)) for (let c = 0; c < width; c++) extras.push([width === 1 ? name : width === 3 ? `${name}_${'xyz'[c]}` : `${name}_${c + 1}`, column + c]);
+        // ASE marks atoms that may move with T; as 1 and 0 it works like any other column.
+        else if (/^move_mask$/i.test(name) && width === 1) extras.push(['move_mask', column]);
         column += width;
       }
     }
@@ -72,38 +95,49 @@ export function parseXyz(text) {
     for (let k = 0; k < count; k++) {
       const row = lines[i + k].trim().split(/\s+/);
       const token = row[symbolAt];
-      const elem = /^\d+$/.test(token) ? elementList[Number(token) - 1] || 'X' : cleanElement(token);
+      const elem = /^\d+$/.test(token) ? elementOfNumber(Number(token)) : cleanElement(token);
       const position = [0, 1, 2].map(c => finite(row[xyzAt + c], 'XYZ file'));
       names.push(elem);
       atoms.push({id: k + 1, type: elementNumber(elem) || 119, wrapped: position, unwrapped: cell ? null : position});
-      for (const [name, at] of extras) props[name][k] = finite(row[at], 'XYZ file');
+      for (const [name, at] of extras) props[name][k] = name === 'move_mask' ? Number(/^(t|true|1)$/i.test(row[at])) : finite(row[at], 'XYZ file');
     }
     i += count;
-    if (elements && (elements.length !== count || elements.some((elem, k) => elem !== names[k]))) throw new Error('Every XYZ frame must have the same atoms in the same order.');
-    elements = names; total += count;
+    // Frames of a trajectory share one list of elements; a dataset can have different molecules.
+    const same = elements && elements.length === count && elements.every((elem, k) => elem === names[k]);
+    if (elements && !same) mixed = true;
+    if (!same) elements = names;
+    total += count;
     if (total > 20e6) throw new Error('This XYZ trajectory is too large to hold in memory.');
-    frames.push({timestep: stepOf(comment) ?? frames.length, cell, atoms, props});
+    frames.push({timestep: stepOf(comment) ?? frames.length, cell, atoms, props, elements, info: parseComment(comment)});
   }
   if (!frames.length) throw new Error('No atoms found in this XYZ file.');
-  return {elements, frames};
+  return {elements: frames[0].elements, frames, mixed};
 }
 
 // Start of every frame of an XYZ trajectory, found without holding the file in memory.
 export async function indexXyz(file, progress = () => {}, chunkSize = 8 * 1024 * 1024) {
   const offsets = [], decoder = new TextDecoder('latin1');
-  let skip = 0, line = '', start = 0;                          // lines left in this frame; start of an unfinished count line
+  offsets.comments = []; offsets.counts = [];
+  let skip = 0, line = '', start = 0, isComment = false, comment = '';                          // lines left in this frame; start of an unfinished count line
   for (let from = 0; from < file.size; from += chunkSize) {
     const bytes = new Uint8Array(await file.slice(from, from + chunkSize).arrayBuffer());
     let at = 0;
     while (at < bytes.length) {
       const newline = bytes.indexOf(10, at), end = newline < 0 ? bytes.length : newline;
-      if (skip) { if (newline >= 0) skip--; }
+      if (skip) {
+        if (isComment) {
+          comment += decoder.decode(bytes.subarray(at, end));
+          if (comment.length > 1e6) throw new Error('A comment line of this XYZ file is too long.');
+          if (newline >= 0) { offsets.comments.push(parseComment(comment)); comment = ''; isComment = false; }
+        }
+        if (newline >= 0) skip--;
+      }
       else {
         if (!line) start = from + at;
         line += decoder.decode(bytes.subarray(at, end));
         if (line.length > 1000) throw new Error('Invalid atom count in the XYZ file.');
         if (newline >= 0) {
-          if (line.trim()) { const count = Number(line.trim()); checkCount(count); offsets.push(start); skip = count + 1; }
+          if (line.trim()) { const count = Number(line.trim()); checkCount(count); offsets.push(start); offsets.counts.push(count); skip = count + 1; isComment = true; }
           line = '';
         }
       }
@@ -112,7 +146,8 @@ export async function indexXyz(file, progress = () => {}, chunkSize = 8 * 1024 *
     progress(Math.min(from + bytes.length, file.size), file.size);
   }
   // A last frame that was cut off, as in a run that is still going, is left out. Its last line may lack a newline.
-  if (skip > 1 || (skip === 1 && (await file.slice(-1).text()) === '\n')) offsets.pop();
+  if (skip > 1 || (skip === 1 && (await file.slice(-1).text()) === '\n')) { offsets.pop(); offsets.counts.pop(); }
+  offsets.comments.length = Math.min(offsets.comments.length, offsets.length);
   if (!offsets.length) throw new Error('No complete frames found in this XYZ file.');
   return offsets;
 }

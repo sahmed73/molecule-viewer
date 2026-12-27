@@ -1,4 +1,4 @@
-// Radial distribution functions, mean squared displacement, and the small charts that show them.
+// Radial distribution functions, mean squared displacement, tick values, CSV, and color scales.
 import {cellVolume, cellWidths, minimumImage, neighborPairs} from './molecule-bonds.mjs?v=2';
 
 // g(r) between two groups of atoms, averaged over frames. frames: [{positions, cell}]; groupA/groupB: arrays of 0/1 per atom.
@@ -68,31 +68,6 @@ export function niceTicks(low, high, count = 5) {
   const ticks = [];
   for (let k = Math.ceil(low / step - 1e-9); k * step <= high + step * 1e-9; k++) ticks.push(Number((k * step).toPrecision(12)));
   return ticks;
-}
-
-const escape = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-
-// A plain line chart as standalone SVG: left and bottom axes, outward ticks, no title.
-export function lineChart(points, {xLabel, yLabel, width = 520, height = 340, zeroY = false, marker = null, reference = null}) {
-  const left = 74, right = 16, top = 14, bottom = 56;
-  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
-  for (const [x, y] of points) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  if (zeroY) y0 = Math.min(0, y0);
-  if (reference !== null) y1 = Math.max(y1, reference);
-  if (!(x1 > x0)) x1 = x0 + 1;
-  const pad = (y1 - y0) * 0.06 || Math.abs(y1) * 0.05 || 1;
-  y1 += pad; if (!zeroY || y0 < 0) y0 -= pad;
-  const px = x => left + (x - x0) / (x1 - x0) * (width - left - right), py = y => height - bottom - (y - y0) / (y1 - y0) * (height - top - bottom);
-  const f = v => Number(v.toFixed(2)), show = v => Math.abs(v) >= 1e5 || (v && Math.abs(v) < 1e-3) ? v.toExponential(1) : String(v);
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#1f1f1f"><rect width="${width}" height="${height}" fill="#ffffff"/>`;
-  if (reference !== null) svg += `<line x1="${left}" x2="${width - right}" y1="${f(py(reference))}" y2="${f(py(reference))}" stroke="#999999" stroke-dasharray="4 4"/>`;
-  if (marker !== null && marker >= x0 && marker <= x1) svg += `<line id="chart-marker" x1="${f(px(marker))}" x2="${f(px(marker))}" y1="${top}" y2="${height - bottom}" stroke="#d2691e" stroke-width="1.5"/>`;
-  svg += `<polyline fill="none" stroke="#1d4f91" stroke-width="2" stroke-linejoin="round" points="${points.map(([x, y]) => `${f(px(x))},${f(py(y))}`).join(' ')}"/>`;
-  svg += `<path d="M${left} ${top}V${height - bottom}H${width - right}" fill="none" stroke="#1f1f1f"/>`;
-  for (const t of niceTicks(x0, x1)) svg += `<path d="M${f(px(t))} ${height - bottom}v5" stroke="#1f1f1f"/><text x="${f(px(t))}" y="${height - bottom + 20}" text-anchor="middle">${show(t)}</text>`;
-  for (const t of niceTicks(y0, y1)) svg += `<path d="M${left} ${f(py(t))}h-5" stroke="#1f1f1f"/><text x="${left - 9}" y="${f(py(t) + 5)}" text-anchor="end">${show(t)}</text>`;
-  svg += `<text x="${(left + width - right) / 2}" y="${height - 12}" text-anchor="middle" font-size="16">${escape(xLabel)}</text><text transform="translate(18 ${(top + height - bottom) / 2}) rotate(-90)" text-anchor="middle" font-size="16">${escape(yLabel)}</text></svg>`;
-  return {svg, frameAt: fraction => x0 + (fraction * width - left) / (width - left - right) * (x1 - x0)};
 }
 
 export function toCsv(header, rows) {

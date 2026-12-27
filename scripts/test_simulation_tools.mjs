@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
 import {cellFromBounds, cartesian, measure, parseDump} from '../assets/molecule-analysis.mjs?v=7';
 import {cellVolume, cellWidths, minimumImage, unwrapChain, neighborPairs, guessBonds, wholeMolecules, fragments, createBondTracker, pairKey, parseBondFile, indexBondFile, readBondFrame, bondStepFor} from '../assets/molecule-bonds.mjs?v=2';
-import {parseXyz, indexXyz, readXyzFrame, parseCif, parsePoscar, parseCube, symmetryOperation, cellFromParameters, structureFromFrame, elementFromMass, cleanElement} from '../assets/molecule-formats.mjs?v=2';
-import {createRdf, unwrapFrames, meanSquaredDisplacement, niceTicks, lineChart, toCsv, scaleColor, categoryColor} from '../assets/molecule-plots.mjs?v=2';
+import {parseXyz, indexXyz, readXyzFrame, parseCif, parsePoscar, parseCube, symmetryOperation, cellFromParameters, structureFromFrame, elementFromMass, cleanElement} from '../assets/molecule-formats.mjs?v=3';
+import {createRdf, unwrapFrames, meanSquaredDisplacement, niceTicks, toCsv, scaleColor, categoryColor} from '../assets/molecule-plots.mjs?v=3';
 
 const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} is not close to ${b}`);
 let seed = 7; const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -83,7 +83,8 @@ for (const text of [movie.join(''), movie.join('\n').replaceAll('\n', '\r\n'), m
   for (const size of [5, 17, 64, 5000]) {
     const file = new Blob([text]), offsets = await indexXyz(file, () => {}, size);
     assert.equal(offsets.length, 3);
-    for (const k of [0, 1, 2]) { const {elements, ...frame} = await readXyzFrame(file, offsets, k); assert.deepEqual(frame, whole.frames[k]); assert.deepEqual(elements, whole.elements); }
+    for (const k of [0, 1, 2]) { assert.deepEqual(await readXyzFrame(file, offsets, k), whole.frames[k]); assert.deepEqual(whole.frames[k].elements, whole.elements); }
+    assert.deepEqual(offsets.comments, whole.frames.map(frame => frame.info)); assert.deepEqual(offsets.counts, [2, 2, 2]);
   }
 }
 await assert.rejects(indexXyz(new Blob(['hello\nthere\n'])), /count|atoms/i);
@@ -105,7 +106,9 @@ const xyz = parseXyz('2\nstep=0\nO 0 0 0\nH 0 0 1\n2\nstep=5\nO 0 0 0\nH 0 0 2\n
 assert.deepEqual([xyz.frames.length, xyz.frames[1].timestep, xyz.frames[1].atoms[1].unwrapped, xyz.elements], [2, 5, [0, 0, 2], ['O', 'H']]);
 const ext = parseXyz('1\nLattice="4 0 0 0 5 0 0 0 6" Properties=species:S:1:pos:R:3:forces:R:3:charge:R:1 pbc="T T F"\nFe 1 2 3 7 8 9 0.5\n').frames[0];
 assert.deepEqual([ext.cell.periodic, ext.props.forces_y[0], ext.props.charge[0], ext.atoms[0].unwrapped], [[true, true, false], 8, 0.5, null]);
-assert.throws(() => parseXyz('1\n\nO 0 0 0\n1\n\nN 0 0 0\n'), /same atoms/);
+// Frames may hold different molecules, as in MLIP training sets.
+const different = parseXyz('1\n\nO 0 0 0\n2\n\nN 0 0 0\nH 0 0 1\n');
+assert.deepEqual([different.mixed, different.frames.map(frame => frame.elements.join(''))], [true, ['O', 'NH']]); assert.ok(!xyz.mixed);
 assert.throws(() => parseXyz('3\n\nO 0 0 0\n'), /Incomplete/);
 
 // CIF: rock salt from two sites and Fm-3m face centering, hexagonal cell, uncertainties, and symmetry text.
@@ -151,9 +154,8 @@ const msd = meanSquaredDisplacement(unwrapFrames(wrapped), flight.map((_, t) => 
 assert.equal(msd.length, 11); for (const [lag, value] of msd) near(value, (0.9 * lag / 100) ** 2, 1e-9);
 assert.throws(() => meanSquaredDisplacement(flight.map(f => f.positions), flight.map((_, t) => t * t)), /evenly spaced/);
 
-// Charts, CSV, colors.
+// Ticks, CSV, colors.
 assert.deepEqual(niceTicks(0, 10), [0, 2, 4, 6, 8, 10]);
-const chart = lineChart([[0, 1], [5, 3]], {xLabel: '<b>', yLabel: 'g(r)'}).svg; assert.doesNotMatch(chart, /<b>|NaN/); assert.doesNotMatch(lineChart([[1, 2]], {xLabel: '', yLabel: ''}).svg, /NaN/);
 assert.equal(toCsv(['a', 'b,c'], [[1, 2]]), 'a,"b,c"\n1,2\n');
 assert.equal(scaleColor('viridis', 0), '#440154'); assert.equal(scaleColor('viridis', 9), '#fde725'); assert.match(scaleColor('coolwarm', .37), /^#[\da-f]{6}$/); assert.equal(categoryColor(1), categoryColor(13));
 

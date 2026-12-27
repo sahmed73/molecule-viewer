@@ -1,8 +1,9 @@
 # Molecule viewer
 
 A browser-based viewer for molecules, crystals, and LAMMPS trajectories. It shows bonds
-that form and break, colors atoms by property, plots g(r) and MSD, and has custom labels, a Studio renderer (materials, lights, shadows, ambient
-occlusion), and high-resolution image, GIF, and MP4 exports.
+that form and break, reads DFT and MLIP output (ORCA, Gaussian, VASP, Quantum ESPRESSO,
+CP2K, extended XYZ, LAMMPS and MACE logs), plots energies, forces, convergence, g(r), and
+MSD, and has a Studio renderer (materials, lights, shadows, ambient occlusion), and high-resolution image, GIF, and MP4 exports.
 
 Live at **https://shihabahmed.com/molecule-viewer/**.
 
@@ -38,10 +39,12 @@ Open `http://localhost:8000/`. Locally the page uses the fallback header and sty
 ```sh
 node scripts/test_molecule_viewer.mjs
 node scripts/test_simulation_tools.mjs
+node scripts/test_results.mjs
 ```
 
 The second script covers distance bonds, periodic geometry, bond-change detection, file
-formats, g(r), MSD, and the demo files.
+formats, g(r), MSD, and the demo files. The third covers calculation output, units, and
+charts with short made-up samples in each program's layout.
 
 The checks cover the LAMMPS parser, styles, export sizes, video bitrates, Studio
 geometry, GIF encoding, that every example in the dropdown has a valid MOL file, and
@@ -72,12 +75,18 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
   compared with the first frame. Distance bonds are a geometric guess.
 - `molecule-viewer.mjs` runs the page. `molecule-formats.mjs` reads files,
   `molecule-bonds.mjs` handles bonds and periodic geometry, `molecule-plots.mjs` does g(r),
-  MSD, charts, and color scales, and `molecule-fast.mjs` draws large systems.
+  MSD, and color scales, and `molecule-fast.mjs` draws large systems.
+- `molecule-results.mjs` turns calculation output, logs, and tables into one shape (status,
+  facts, columns, frames), with energies in eV and forces in eV/Å. `molecule-chart.mjs`
+  draws a chart as SVG and exports PNG, CSV, and matplotlib code, and
+  `molecule-plotter.mjs` runs the plot panel. Convergence is only reported when the
+  program's own output says so.
 - URL parameters: `url`, `traj`, and `bonds` open files from https addresses, `demo` and
   `example` open built-in structures, `smiles` builds a molecule, and `embed=1` hides
   everything but the viewer.
 - The demos in `assets/demos/` come from `scripts/make_demos.py`. The reaction is an
-  illustrative animation made from formulas, not a simulation.
+  illustrative animation made from formulas, not a simulation. The copper cluster comes from
+  `scripts/make_energy_demo.py` (needs ASE) and is a real relaxation with the simple EMT model.
 - Save scene downloads a JSON file containing the current structure, camera,
   measurement, and visual controls. A locally indexed dump is not embedded: reopen it
   after restoring the scene to resume playback. Older embedded trajectories still restore.

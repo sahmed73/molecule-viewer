@@ -46,7 +46,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
-    <link rel="stylesheet" href="assets/molecule-viewer.css?v=9">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=10">
     <link rel="preconnect" href="https://sahmed73-molecule-rdkit.onrender.com" crossorigin>
     <script>fetch('https://sahmed73-molecule-rdkit.onrender.com/health', {signal: AbortSignal.timeout(90000)}).catch(() => {});</script>
     <script type="module" src="assets/site-chrome.mjs"></script>
@@ -74,11 +74,12 @@
         <div class="molecule-tool" data-mode="3d">
           <div class="molecule-heading">
             <h1>Molecule viewer</h1>
-            <p>View molecules and play LAMMPS simulations in your browser. Nothing to install, and your files stay on your computer.</p>
+            <p>View molecules, play simulations, and check DFT and MLIP results in your browser. Nothing to install, and your files stay on your computer.</p>
           </div>
           <div class="molecule-demos" aria-label="Demos">
             <span>Try:</span>
             <button type="button" data-demo="reaction">A reaction that plays</button>
+            <button type="button" data-demo="energy">Energy and forces</button>
             <button type="button" data-demo="crystal">MoS₂ crystal</button>
             <button type="button" data-demo="orbital">Benzene π orbital</button>
             <button type="button" data-demo="additive">Lubricant additive</button>
@@ -89,6 +90,7 @@
               <nav class="molecule-tabs" aria-label="Viewer tools">
                 <button type="button" data-panel="load" aria-pressed="true">Open</button>
                 <button type="button" data-panel="analyze" aria-pressed="false">Analyze</button>
+                <button type="button" data-panel="results" aria-pressed="false">Results</button>
                 <button type="button" data-panel="appearance" aria-pressed="false" data-modes="3d cartoon">Style</button>
                 <button type="button" data-panel="render" aria-pressed="false" data-modes="3d">Lighting</button>
               </nav>
@@ -103,7 +105,7 @@
 
               <label for="molecule-file" id="label-file">Structure or trajectory</label>
               <input id="molecule-file" type="file" multiple>
-              <small class="tip" data-for="label-file">Opens LAMMPS data, dump, and bond files, XYZ and extended XYZ (one or many frames), CIF, POSCAR, Gaussian cube, PDB, MOL, and SDF. Choose a data file and its dump together, or drop files onto the viewer. Files are read in your browser and never uploaded.</small>
+              <small class="tip" data-for="label-file">Opens LAMMPS data, dump, and bond files, XYZ and extended XYZ (one or many frames), CIF, POSCAR, Gaussian cube, PDB, MOL, and SDF, and the output of ORCA, Gaussian, VASP, Quantum ESPRESSO, CP2K, LAMMPS (log), and MACE. Choose a data file and its dump together, or drop files onto the viewer. Files are read in your browser and never uploaded.</small>
               <input id="molecule-file-kind" type="hidden">
               <details id="molecule-type-elements" class="molecule-disclosure" hidden><summary>Atom types</summary>
                 <small>Give each LAMMPS atom type its element. Colors, sizes, and bonds follow.</small>
@@ -257,10 +259,23 @@
                     <div id="molecule-rdf-row"><label for="molecule-rdf-max">Largest distance (Å)</label><div class="molecule-input-row"><input id="molecule-rdf-max" type="text" inputmode="decimal" placeholder="automatic"></div></div>
                   </div>
                   <button id="molecule-plot" type="button">Make plot</button>
-                  <div id="molecule-chart" class="molecule-chart" hidden></div>
-                  <small id="molecule-chart-note"></small>
-                  <div id="molecule-chart-actions" class="molecule-scene-actions" hidden><button id="molecule-chart-csv" type="button">Save CSV</button><button id="molecule-chart-svg" type="button">Save SVG</button></div>
-                  <small class="tip" data-for="label-plots">g(r) needs a fully periodic box, reaches at most half the box, and counts bonded neighbors too. It averages up to 100 evenly spaced frames (25 above 5,000 atoms). MSD averages over atoms and time origins, needs evenly spaced frames, and does not remove center-of-mass drift. Labels assume distances in Å. Click a time plot to jump to that frame.</small>
+                  <small class="tip" data-for="label-plots">g(r) needs a fully periodic box, reaches at most half the box, and counts bonded neighbors too. It averages up to 100 evenly spaced frames (25 above 5,000 atoms). MSD averages over atoms and time origins, needs evenly spaced frames, and does not remove center-of-mass drift. Labels assume distances in Å. The plot opens beside the structure. Click a time plot to jump to that frame.</small>
+                </fieldset>
+              </section>
+              <section data-tool-panel="results" aria-label="Calculation results" hidden>
+                <div id="molecule-results-empty">
+                  <p class="molecule-color-heading">Calculation output</p>
+                  <small id="molecule-results-intro">Open the output of ORCA, Gaussian, VASP, Quantum ESPRESSO, or CP2K, an extended XYZ file with energies and forces, a LAMMPS or MACE log, or any table of numbers. You see whether it finished and converged, the energy trend, forces, orbital energies, and vibrations.</small>
+                  <div class="molecule-scene-actions"><label class="molecule-file-button">Open output <input id="molecule-results-file" type="file" multiple></label></div>
+                </div>
+                <div id="molecule-results-list"></div>
+                <fieldset id="molecule-arrows-controls" class="molecule-appearance" data-modes="3d" hidden>
+                  <legend id="label-arrows">Arrows on atoms</legend>
+                  <label for="molecule-arrows">Show</label>
+                  <select id="molecule-arrows"><option value="">None</option></select>
+                  <label for="molecule-arrow-scale">Length <output id="molecule-arrow-scale-value">1.0×</output></label>
+                  <input id="molecule-arrow-scale" type="range" min="0.2" max="5" step="0.1" value="1">
+                  <small class="tip" data-for="label-arrows">At 1×, the longest arrow of the frame you were on when you turned arrows on is 2 Å. The scale then stays fixed, so frames can be compared. In large systems only the longest arrows are drawn. Atoms can also be colored by force under Style.</small>
                 </fieldset>
               </section>
               <section data-tool-panel="appearance" aria-label="Appearance" hidden>
@@ -531,6 +546,7 @@
                 <label class="molecule-check" for="molecule-hide-h" data-modes="3d cartoon"><input id="molecule-hide-h" type="checkbox"> Hide hydrogens</label>
                 <span class="molecule-spacer"></span>
                 <a class="molecule-open-full" href="./" target="_blank" rel="noopener">Open in Molecule viewer</a>
+                <button id="molecule-plot-open" type="button" hidden>Show plot</button>
                 <details id="molecule-export-menu" class="molecule-menu"><summary>Export</summary>
                   <div class="molecule-menu-body">
               <div class="molecule-export" aria-label="Image export">
@@ -570,12 +586,75 @@
                 </details>
                 <button id="molecule-fullscreen" type="button" aria-pressed="false">Fullscreen</button>
               </div>
+              <div id="molecule-workspace" class="molecule-workspace">
               <div id="molecule-stage" class="molecule-stage">
                 <div id="molecule-canvas" role="img" aria-label="Interactive three-dimensional molecular structure"></div>
                 <canvas id="molecule-legend" class="molecule-legend" aria-hidden="true" hidden></canvas>
                 <img id="molecule-2d" class="molecule-2d" alt="" hidden>
                 <div id="molecule-cartoon" class="molecule-cartoon" role="img" aria-label="Cartoon ball-and-stick model" hidden></div>
                 <div id="molecule-drop" class="molecule-drop" hidden>Drop files to open them</div>
+              </div>
+              <section id="molecule-plot-panel" class="molecule-plot-panel" aria-label="Plot" hidden>
+                <div class="molecule-plot-bar">
+                  <select id="molecule-plot-data" aria-label="Data to plot"></select>
+                  <details class="molecule-menu is-plain"><summary>Axes</summary>
+                    <div class="molecule-menu-body molecule-plot-menu">
+                      <label for="molecule-plot-x">Horizontal</label><select id="molecule-plot-x"></select>
+                      <p class="molecule-color-heading">Vertical</p>
+                      <div id="molecule-plot-y" class="molecule-plot-columns"></div>
+                      <div id="molecule-plot-compare-row"><label class="molecule-check" for="molecule-plot-compare"><input id="molecule-plot-compare" type="checkbox"> Compare all open files</label></div>
+                    </div>
+                  </details>
+                  <label id="molecule-plot-unit-row" for="molecule-plot-unit">Unit <select id="molecule-plot-unit"><option value="eV">eV</option><option value="meV">meV</option><option value="kcal/mol">kcal/mol</option><option value="kJ/mol">kJ/mol</option><option value="Eh">Hartree</option></select></label>
+                  <label id="molecule-plot-relative-row" for="molecule-plot-relative">Zero at <select id="molecule-plot-relative"><option value="none">absolute</option><option value="first">first</option><option value="last">last</option><option value="lowest">lowest</option></select></label>
+                  <label id="molecule-plot-atom-row" class="molecule-check" for="molecule-plot-atom"><input id="molecule-plot-atom" type="checkbox"> per atom</label>
+                  <span class="molecule-spacer"></span>
+                  <details class="molecule-menu is-plain"><summary>Customize</summary>
+                    <div class="molecule-menu-body molecule-plot-menu">
+                      <label for="molecule-chart-preset">Style <select id="molecule-chart-preset"><option value="publication">Publication</option><option value="slides">Slides</option><option value="paper">Paper, one column</option></select></label>
+                      <div class="molecule-plot-grid">
+                        <label for="molecule-chart-width">Width (in) <input id="molecule-chart-width" type="number" min="1.5" max="20" step="any"></label><label for="molecule-chart-height">Height (in) <input id="molecule-chart-height" type="number" min="1.5" max="20" step="any"></label>
+                        <label for="molecule-chart-label-size">Axis labels (pt) <input id="molecule-chart-label-size" type="number" min="4" max="60" step="any"></label><label for="molecule-chart-tick-size">Numbers (pt) <input id="molecule-chart-tick-size" type="number" min="4" max="60" step="any"></label>
+                        <label for="molecule-chart-legend-size">Legend (pt) <input id="molecule-chart-legend-size" type="number" min="4" max="60" step="any"></label><label for="molecule-chart-axis-width">Axis width (pt) <input id="molecule-chart-axis-width" type="number" min="0.25" max="8" step="any"></label>
+                        <label for="molecule-chart-line-width">Line width (pt) <input id="molecule-chart-line-width" type="number" min="0.25" max="12" step="any"></label><label for="molecule-chart-marker-size">Point size (pt) <input id="molecule-chart-marker-size" type="number" min="1" max="30" step="any"></label>
+                      </div>
+                      <p class="molecule-color-heading">Axes</p>
+                      <label for="molecule-chart-x-label">Horizontal label <input id="molecule-chart-x-label" type="text" autocomplete="off"></label>
+                      <label for="molecule-chart-y-label">Vertical label <input id="molecule-chart-y-label" type="text" autocomplete="off"></label>
+                      <div class="molecule-plot-grid">
+                        <label for="molecule-chart-x-min">X from <input id="molecule-chart-x-min" type="number" min="" max="" step="any"></label><label for="molecule-chart-x-max">X to <input id="molecule-chart-x-max" type="number" min="" max="" step="any"></label><label for="molecule-chart-y-min">Y from <input id="molecule-chart-y-min" type="number" min="" max="" step="any"></label><label for="molecule-chart-y-max">Y to <input id="molecule-chart-y-max" type="number" min="" max="" step="any"></label>
+                        <label for="molecule-chart-x-interval">X tick every <input id="molecule-chart-x-interval" type="number" min="0" max="" step="any"></label><label for="molecule-chart-y-interval">Y tick every <input id="molecule-chart-y-interval" type="number" min="0" max="" step="any"></label>
+                      </div>
+                      <label class="molecule-check" for="molecule-chart-log"><input id="molecule-chart-log" type="checkbox"> Log scale</label>
+                      <label class="molecule-check" for="molecule-chart-reverse"><input id="molecule-chart-reverse" type="checkbox"> Reverse X</label>
+                      <label class="molecule-check" for="molecule-chart-minor"><input id="molecule-chart-minor" type="checkbox"> Minor ticks</label>
+                      <label class="molecule-check" for="molecule-chart-grid"><input id="molecule-chart-grid" type="checkbox"> Grid</label>
+                      <p class="molecule-color-heading">Lines and colors</p>
+                      <div class="molecule-plot-grid">
+                        <label for="molecule-chart-average">Average over (points) <input id="molecule-chart-average" type="number" min="1" max="" step="1"></label>
+                        <label for="molecule-chart-markers">Points <select id="molecule-chart-markers"><option value="auto">Automatic</option><option value="on">Show</option><option value="off">Hide</option></select></label>
+                        <label for="molecule-chart-palette">Colors <select id="molecule-chart-palette"><option value="house">Publication</option><option value="safe">Colorblind safe</option><option value="set2">Set2</option><option value="gray">Grayscale</option></select></label>
+                        <label for="molecule-chart-legend">Legend <select id="molecule-chart-legend"><option value="above">Above</option><option value="inside">Inside</option><option value="none">None</option></select></label>
+                        <label for="molecule-chart-font">Font <select id="molecule-chart-font"><option>Arial</option><option>Helvetica</option><option>Times New Roman</option></select></label>
+                      </div>
+                      <div id="molecule-chart-colors"></div>
+                      <button id="molecule-chart-reset" type="button">Reset plot</button>
+                      <small>Sizes are printed sizes. Your style is remembered on this device.</small>
+                    </div>
+                  </details>
+                  <details class="molecule-menu is-plain"><summary>Save plot</summary>
+                    <div class="molecule-menu-body molecule-plot-menu">
+                      <label for="molecule-chart-dpi">PNG resolution <select id="molecule-chart-dpi"><option value="300">300 dpi</option><option value="600" selected>600 dpi</option><option value="1200">1200 dpi</option></select></label>
+                      <label class="molecule-check" for="molecule-chart-transparent"><input id="molecule-chart-transparent" type="checkbox"> Transparent background</label>
+                      <div class="molecule-scene-actions"><button id="molecule-chart-png" type="button">PNG</button><button id="molecule-chart-svg" type="button">SVG</button><button id="molecule-chart-csv" type="button">CSV</button><button id="molecule-chart-python" type="button">Python script + CSV</button></div>
+                      <small>The SVG keeps its text editable. The Python script redraws the plot with matplotlib in the same style.</small>
+                    </div>
+                  </details>
+                  <button id="molecule-plot-close" type="button" aria-label="Close plot">✕</button>
+                </div>
+                <div class="molecule-plot-holder"><div id="molecule-plot-canvas" class="molecule-plot-canvas"></div><div id="molecule-plot-tip" class="molecule-plot-tip" hidden></div></div>
+                <small id="molecule-plot-note" class="molecule-plot-note"></small>
+              </section>
               </div>
               <div id="molecule-playback" class="molecule-playback" data-modes="3d" hidden>
                 <button id="molecule-play" type="button" aria-pressed="false">Play</button>
@@ -595,7 +674,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=15"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=16"></script>
       </div>
     </main>
 
