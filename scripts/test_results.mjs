@@ -2,12 +2,12 @@
 // Every sample below is made up: the layout follows each program, the numbers mean nothing.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {HARTREE, BOHR, RYDBERG, KCAL, detectResult, looksLikeTable, readLines, readResult, comparePair, xyzResult, vibrationFrames, infraredSpectrum, column} from '../assets/molecule-results.mjs?v=1';
+import {HARTREE, BOHR, RYDBERG, KCAL, detectResult, looksLikeTable, readLines, readResult, comparePair, xyzResult, vibrationFrames, infraredSpectrum, column} from '../assets/molecule-results.mjs?v=2';
 import {parseXyz, parseComment, elementOfNumber} from '../assets/molecule-formats.mjs?v=3';
 import {renderChart, chartStyles, axisTicks, labelWithPower, thinLine, runningAverage, seriesStatistics, setPngDpi, chartTable, chartPython} from '../assets/molecule-chart.mjs?v=1';
-import {scaleColumn, sameScale} from '../assets/molecule-plotter.mjs?v=1';
+import {scaleColumn, sameScale, clockColumn, bestTimeUnit} from '../assets/molecule-plotter.mjs?v=3';
 
-const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} is not close to ${b}`);
+const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e || (Number.isNaN(a) && Number.isNaN(b)), `${a} is not close to ${b}`);
 const allNear = (a, b, e = 1e-9) => { assert.equal(a.length, b.length); [...a].forEach((v, i) => near(v, b[i], e)); };
 const open = (text, kind, name = 'sample.out') => { const file = new Blob([text]); file.name = name; return readResult(file, kind); };
 const dataset = (result, id) => { const found = result.datasets.find(d => d.id === id); assert.ok(found, `no ${id} in ${result.datasets.map(d => d.id)}`); return found; };
@@ -147,10 +147,30 @@ near(values(cp2k, 'scf', 'energy')[1], -17.2 * HARTREE, 1e-6); assert.deepEqual(
 // LAMMPS logs: two runs, units, and an error.
 const thermo = 'Per MPI rank memory allocation (min/avg/max) = 5 | 5 | 5 Mbytes\n   Step          Temp          PotEng\n';
 const log = await open(`LAMMPS (2 Aug 2023)\nunits real\n${thermo}         0   300           -100\n       100   310           -110\nLoop time of 1 on 1 procs for 100 steps with 10 atoms\n${thermo}       100   310           -110\n       200   320           -120\n       300   330           -130\nLoop time of 1 on 1 procs for 200 steps with 10 atoms\nTotal wall time: 0:00:01\n`, 'lammps-log', 'log.lammps');
-assert.deepEqual([log.status.state, log.datasets.map(d => d.id), log.start], ['ok', ['all', 'run1', 'run2'], 'run2']);
+assert.deepEqual([log.status.state, log.datasets.map(d => d.id), log.start], ['ok', ['all', 'run1', 'run2'], 'all']);
 const potential = dataset(log, 'run2').columns.find(c => c.key === 'PotEng'); near(scaleColumn(potential, {energyUnit: 'kcal/mol'}).values[2], -130, 1e-6); near(scaleColumn(potential, {energyUnit: 'eV', perAtom: true}).values[2], -13 / KCAL);
 assert.equal((await open(`LAMMPS (2 Aug 2023)\nunits metal\n${thermo}  0 300 -1\n  1 300 -1\nERROR: Lost atoms: original 10 current 9 (src/thermo.cpp:1)\n`, 'lammps-log')).status.text, 'ERROR: Lost atoms: original 10 current 9');
 await assert.rejects(open('LAMMPS (2 Aug 2023)\nERROR: Unknown pair style\n', 'lammps-log'), /Unknown pair style/);
+
+// Time across runs: minimization is not time, reset_timestep does not go back, and each run keeps its own timestep.
+{
+  const block = rows => `${thermo}${rows.map(([step, pe]) => `${step} 300 ${pe}`).join('\n')}\nLoop time of 1 on 1 procs for 100 steps with 10 atoms\n`;
+  const text = (units, ...parts) => open(`LAMMPS (2 Aug 2023)\nunits\t\t${units}\n${parts.join('')}Total wall time: 0:00:01\n`, 'lammps-log', 'log.lammps');
+  const all = (result, options) => clockColumn(dataset(result, 'all').clock, options)?.values;
+  const many = await text('real', 'minimize 1e-8 1e-8 100 100\n', block([[0, 999], [34, -90]]), '\nMinimization stats:\n', 'timestep\t${dt}\ntimestep\t\t0.25\nrun 400\n', block([[34, -90], [434, -91]]), 'reset_timestep 0\ntimestep 0.5\nrun 200\n', block([[0, -91], [200, -92]]), 'run 200\n', block([[200, -92], [400, -93]]));
+  allNear(all(many), [NaN, NaN, 0, 100, 100, 200, 200, 300]); assert.equal(dataset(many, 'all').x, 'clock'); assert.equal(many.start, 'all');
+  allNear(clockColumn(dataset(many, 'run3').clock).values, [100, 200]); allNear(clockColumn(dataset(many, 'run3').clock, {fromZero: true}).values, [0, 100]);
+  allNear(all(many, {timestep: 1}), [NaN, NaN, 0, 400, 400, 600, 600, 800]); assert.equal(dataset(many, 'run1').clock, null);
+  assert.deepEqual(many.facts.slice(2), [['Runs', '3 and 1 minimization'], ['Timestep', '0.25, 0.5 fs']]); assert.equal(dataset(many, 'all').parts[2], 'Run 2');
+  const metal = await text('metal', 'timestep 0.002\n', block([[1000, 1], [2000, 2]]), block([[2000, 2], [3000, 3]])); allNear(all(metal), [2000, 4000, 4000, 6000]);
+  const usual = await text('metal', block([[0, 1], [1000, 2]])); allNear(clockColumn(usual.datasets[0].clock).values, [0, 1000]); assert.match(usual.facts.at(-1)[1], /0.001 ps \(LAMMPS default\)/);
+  const screen = await open(`LAMMPS (2 Aug 2023)\nSetting up Verlet run ...\n  Unit style    : real\n  Current step  : 0\n  Time step     : 0.25\n${block([[0, 1], [100, 2]])}`, 'lammps-log', 'out'); allNear(clockColumn(screen.datasets[0].clock).values, [0, 25]);
+  const unknown = await open(`LAMMPS (2 Aug 2023)\n${block([[0, 1], [100, 2]])}`, 'lammps-log', 'out'); assert.equal(clockColumn(unknown.datasets[0].clock), null); assert.equal(unknown.datasets[0].x, 'Step'); allNear(clockColumn(unknown.datasets[0].clock, {timestep: 2}).values, [0, 200]);
+  const adaptive = await text('real', 'fix 3 all dt/reset 10 0.1 1 0.1\n', block([[0, 1], [100, 2]])); assert.equal(adaptive.datasets[0].x, 'Step'); assert.match(adaptive.notes[0], /dt\/reset/);
+  const own = await text('metal', 'Per MPI rank memory allocation (min/avg/max) = 5 | 5 | 5 Mbytes\nStep Time Temp\n0 0 300\n10 0.5 310\nLoop time of 1\n'); assert.equal(own.datasets[0].x, 'Time'); allNear(scaleColumn(own.datasets[0].columns[1], {timeUnit: 'ps'}).values, [0, 0.5]);
+  const mixed = await text('real', block([[0, 1], [100, 2]]), 'Per MPI rank memory allocation (min/avg/max) = 5 | 5 | 5 Mbytes\nStep PotEng Press\n100 2 1\n200 3 1\nLoop time of 1\n'); assert.deepEqual(dataset(mixed, 'all').columns.map(c => c.key), ['Step', 'PotEng']); allNear(dataset(mixed, 'all').columns[0].values, [0, 100, 100, 200]);
+  assert.deepEqual([900, 2000, 1e6, 3e9].map(bestTimeUnit), ['fs', 'ps', 'ns', 'µs']);
+}
 
 // MLIP training logs.
 const training = await open('{"loss": 9, "epoch": 0, "mode": "opt"}\n{"loss": 7, "epoch": 0, "mode": "opt"}\n{"loss": 2, "rmse_e_per_atom": 0.004, "rmse_f": 0.05, "mode": "eval", "epoch": 0}\n{"loss": 1, "rmse_e_per_atom": 0.002, "rmse_f": 0.03, "mode": "eval", "epoch": 1}\n{"loss": 1, "rmse_f": 0.04, "mode": "eval", "epoch": 2}\n{"loss": 1, "rmse_f": 0.04, "mode": "eval", "epoch": null}\n', 'training');

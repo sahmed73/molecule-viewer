@@ -46,7 +46,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
-    <link rel="stylesheet" href="assets/molecule-viewer.css?v=10">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=11">
     <link rel="preconnect" href="https://sahmed73-molecule-rdkit.onrender.com" crossorigin>
     <script>fetch('https://sahmed73-molecule-rdkit.onrender.com/health', {signal: AbortSignal.timeout(90000)}).catch(() => {});</script>
     <script type="module" src="assets/site-chrome.mjs"></script>
@@ -74,15 +74,7 @@
         <div class="molecule-tool" data-mode="3d">
           <div class="molecule-heading">
             <h1>Molecule viewer</h1>
-            <p>View molecules, play simulations, and check DFT and MLIP results in your browser. Nothing to install, and your files stay on your computer.</p>
-          </div>
-          <div class="molecule-demos" aria-label="Demos">
-            <span>Try:</span>
-            <button type="button" data-demo="reaction">A reaction that plays</button>
-            <button type="button" data-demo="energy">Energy and forces</button>
-            <button type="button" data-demo="crystal">MoS₂ crystal</button>
-            <button type="button" data-demo="orbital">Benzene π orbital</button>
-            <button type="button" data-demo="additive">Lubricant additive</button>
+            <p>View molecules, simulations, and calculation results in your browser.</p>
           </div>
 
           <div class="molecule-panel">
@@ -90,53 +82,32 @@
               <nav class="molecule-tabs" aria-label="Viewer tools">
                 <button type="button" data-panel="load" aria-pressed="true">Open</button>
                 <button type="button" data-panel="analyze" aria-pressed="false">Analyze</button>
-                <button type="button" data-panel="results" aria-pressed="false">Results</button>
                 <button type="button" data-panel="appearance" aria-pressed="false" data-modes="3d cartoon">Style</button>
-                <button type="button" data-panel="render" aria-pressed="false" data-modes="3d">Lighting</button>
+                <button type="button" data-panel="results" aria-pressed="false" hidden>Results</button>
               </nav>
               <section data-tool-panel="load" aria-label="Open structures">
-              <label for="molecule-drawing" id="label-drawing">Drawing style</label>
-              <select id="molecule-drawing">
-                <option value="3d">3D structure (default)</option>
-                <option value="2d">2D structure drawing</option>
-                <option value="cartoon">Cartoon ball-and-stick</option>
-              </select>
-              <small class="tip" data-for="label-drawing">Applies to examples, SMILES, and files. Changing it redraws the current structure. Controls that do not apply to the style are hidden.</small>
-
-              <label for="molecule-file" id="label-file">Structure or trajectory</label>
-              <input id="molecule-file" type="file" multiple>
-              <small class="tip" data-for="label-file">Opens LAMMPS data, dump, and bond files, XYZ and extended XYZ (one or many frames), CIF, POSCAR, Gaussian cube, PDB, MOL, and SDF, and the output of ORCA, Gaussian, VASP, Quantum ESPRESSO, CP2K, LAMMPS (log), and MACE. Choose a data file and its dump together, or drop files onto the viewer. Files are read in your browser and never uploaded.</small>
+              <div class="molecule-open">
+                <label class="molecule-open-button">Open files <input id="molecule-file" type="file" multiple></label>
+                <small id="label-file">or drop them on the viewer. Your files stay on your computer.</small>
+                <small class="tip" data-for="label-file">Opens LAMMPS data, dump, and bond files, XYZ and extended XYZ (one or many frames), CIF, POSCAR, Gaussian cube, PDB, MOL, and SDF, and the output of ORCA, Gaussian, VASP, Quantum ESPRESSO, CP2K, LAMMPS (log), and MACE. Choose a data file and its dump together, or drop files onto the viewer. Files are read in your browser and never uploaded.</small>
+              </div>
               <input id="molecule-file-kind" type="hidden">
               <details id="molecule-type-elements" class="molecule-disclosure" hidden><summary>Atom types</summary>
                 <small>Give each LAMMPS atom type its element. Colors, sizes, and bonds follow.</small>
                 <div id="molecule-type-list" class="molecule-type-list"></div>
               </details>
 
-              <details class="molecule-disclosure"><summary>Open from a web address</summary>
-                <form id="molecule-url-form">
-                  <label for="molecule-url">Structure or dump</label>
-                  <div class="molecule-input-row"><input id="molecule-url" type="url" placeholder="https://github.com/…/system.data" autocomplete="off" spellcheck="false"></div>
-                  <label for="molecule-url-traj">Dump for that structure (optional)</label>
-                  <div class="molecule-input-row"><input id="molecule-url-traj" type="url" placeholder="https://…/run.lammpstrj" autocomplete="off" spellcheck="false"></div>
-                  <button type="submit">Open address</button>
-                  <small>Works with sites that let other pages read their files, such as GitHub and RCSB. “Copy link” then gives a link that opens the same files.</small>
-                </form>
-              </details>
-
-              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
-                <label for="molecule-smiles" id="label-smiles">SMILES</label>
-                <div class="molecule-input-row">
-                  <input id="molecule-smiles" type="text" placeholder="CCO" maxlength="500" autocomplete="off" spellcheck="false">
-                  <button type="submit">Load 3D</button>
-                </div>
-                <small class="tip" data-for="label-smiles">RDKit generates the 3D coordinates on a server, and draws 2D structures and cartoons in your browser.</small>
-                <small id="molecule-rdkit-status" aria-live="polite">Checking the RDKit service…</small>
-              </form>
-
               <div class="molecule-examples">
-                <label for="molecule-example">Examples</label>
-                <select id="molecule-example" aria-describedby="molecule-example-note">
-                  <option value="">Choose an example…</option>
+                <p class="molecule-color-heading">Or try an example</p>
+                <div class="molecule-demos">
+                  <button type="button" data-demo="reaction">Reaction</button>
+                  <button type="button" data-demo="energy">Energy plot</button>
+                  <button type="button" data-demo="crystal">Crystal</button>
+                  <button type="button" data-demo="orbital">Orbital</button>
+                  <button type="button" data-demo="additive">Lubricant additive</button>
+                </div>
+                <select id="molecule-example" aria-label="More molecules" aria-describedby="molecule-example-note">
+                  <option value="">More molecules…</option>
                   <optgroup label="Lubricant chemistry">
                     <option value="pao.mol" data-note="Polyalphaolefin, a synthetic base oil.">PAO (base oil)</option>
                     <option value="zddp-dibutyl.mol" data-note="Zinc bis(O,O-dibutyl dithiophosphate), an antiwear additive, with illustrative Zn–S geometry.">ZDDP (dibutyl)</option>
@@ -178,54 +149,69 @@
                     <option value="buckminsterfullerene.mol" data-cid="123591" data-method="Ideal truncated icosahedron with 1.42 Å bonds." data-note="C60, the soccer-ball-shaped carbon cage.">Buckminsterfullerene (C60)</option>
                   </optgroup>
                 </select>
-                <small id="molecule-example-note">Lubricant molecules from my research, plus well-known molecules from everyday life, medicine, and biology.</small>
+                <small id="molecule-example-note"></small>
               </div>
 
-              <div class="molecule-scene-actions">
-                <button id="molecule-scene-save" type="button" disabled>Save scene</button>
-                <label class="molecule-file-button">Open scene <input id="molecule-scene-open" type="file" accept=".json,application/json"></label>
-                <small>Scene files keep the structure and visual settings on your device.</small>
-              </div>
-              <div class="molecule-scene-actions">
-                <button id="molecule-share" type="button" disabled>Copy link</button>
-                <button id="molecule-embed" type="button" disabled>Copy embed code</button>
-                <small id="molecule-share-note">Demos, examples, SMILES, and web addresses have a link. Local files stay on your device, so they have none.</small>
-              </div>
+              <details id="molecule-smiles-panel" class="molecule-disclosure"><summary>From a SMILES string</summary>
+              <form id="molecule-smiles-form" data-rdkit-api="https://sahmed73-molecule-rdkit.onrender.com/api/smiles-3d" data-rdkit-health="https://sahmed73-molecule-rdkit.onrender.com/health">
+                <label for="molecule-smiles" id="label-smiles">SMILES, for example CCO</label>
+                <div class="molecule-input-row">
+                  <input id="molecule-smiles" type="text" placeholder="CCO" maxlength="500" autocomplete="off" spellcheck="false">
+                  <button type="submit">Load 3D</button>
+                </div>
+                <small class="tip" data-for="label-smiles">RDKit generates the 3D coordinates on a server, and draws 2D structures and cartoons in your browser.</small>
+                <small id="molecule-rdkit-status" aria-live="polite">Checking the RDKit service…</small>
+              </form>
+              </details>
+              <details class="molecule-disclosure"><summary>From a web address</summary>
+                <form id="molecule-url-form">
+                  <label for="molecule-url">Structure or dump</label>
+                  <div class="molecule-input-row"><input id="molecule-url" type="url" placeholder="https://github.com/…/system.data" autocomplete="off" spellcheck="false"></div>
+                  <label for="molecule-url-traj">Dump for that structure (optional)</label>
+                  <div class="molecule-input-row"><input id="molecule-url-traj" type="url" placeholder="https://…/run.lammpstrj" autocomplete="off" spellcheck="false"></div>
+                  <button type="submit">Open address</button>
+                  <small>Works with sites that let other pages read their files, such as GitHub and RCSB. “Copy link” then gives a link that opens the same files.</small>
+                </form>
+              </details>
               </section>
               <section data-tool-panel="analyze" aria-label="Analyze structure" hidden>
-                <fieldset class="molecule-appearance">
-                  <legend id="label-facts">Structure</legend>
+                <details class="molecule-group" open><summary id="label-facts">About this structure</summary>
                   <dl id="molecule-facts" class="molecule-facts"><dt>Formula</dt><dd>—</dd></dl>
                   <small class="tip" data-for="label-facts">Formula and mass count every atom in the file, including hidden ones. Masses use standard atomic weights.</small>
-                </fieldset>
-                <fieldset class="molecule-appearance" data-modes="3d cartoon">
-                  <legend id="label-measure">Measure</legend>
-                  <label for="molecule-measure">Measurement</label>
-                  <select id="molecule-measure"><option value="0">Select atom</option><option value="2">Distance (2 atoms)</option><option value="3">Angle (3 atoms)</option><option value="4">Dihedral (4 atoms)</option></select>
-                  <label for="molecule-pick-id">Atom ID or index</label>
-                  <div class="molecule-input-row"><input id="molecule-pick-id" type="number" min="1" step="1" placeholder="Atom ID"><button id="molecule-pick-add" type="button">Select</button></div>
-                  <p id="molecule-measure-result" class="molecule-color-heading" aria-live="polite">Click an atom or enter an ID to inspect it.</p>
-                  <button id="molecule-measure-clear" type="button">Clear measurement</button>
-                  <label class="molecule-box-check" for="molecule-periodic"><input id="molecule-periodic" type="checkbox" checked> Measure across periodic edges</label>
+                </details>
+                <details class="molecule-group" data-modes="3d cartoon" open><summary id="label-measure">Measure</summary>
+                  <select id="molecule-measure" aria-label="Measurement" hidden><option value="0">None</option><option value="2">Distance</option><option value="3">Angle</option><option value="4">Dihedral</option></select>
+                  <div class="molecule-choices" role="group" aria-label="What to measure">
+                    <button type="button" data-measure="2" aria-pressed="false">Distance</button>
+                    <button type="button" data-measure="3" aria-pressed="false">Angle</button>
+                    <button type="button" data-measure="4" aria-pressed="false">Dihedral</button>
+                  </div>
+                  <p id="molecule-measure-result" aria-live="polite">Click an atom to see what it is, or choose a measurement.</p>
+                  <div class="molecule-scene-actions">
+                    <button id="molecule-measure-plot" type="button" hidden>Plot over time</button>
+                    <button id="molecule-measure-clear" type="button" hidden>Clear</button>
+                  </div>
+                  <p id="molecule-atom-info" hidden></p>
                   <small class="tip" data-for="label-measure">With a periodic box, each step uses the nearest periodic image of the next atom. Turn it off to use the positions exactly as drawn. Units follow the input file.</small>
-                  <p id="molecule-atom-info">No atom selected.</p>
-                </fieldset>
-                <fieldset id="molecule-filter-controls" class="molecule-appearance" data-modes="3d cartoon" hidden>
-                  <legend>Filter atoms</legend>
+                  <details class="molecule-disclosure"><summary>More options</summary>
+                    <label for="molecule-pick-id">Pick an atom by ID</label>
+                    <div class="molecule-input-row"><input id="molecule-pick-id" type="number" min="1" step="1" placeholder="Atom ID"><button id="molecule-pick-add" type="button">Pick</button></div>
+                    <label class="molecule-box-check" for="molecule-periodic"><input id="molecule-periodic" type="checkbox" checked> Measure across periodic edges</label>
+                  </details>
+                </details>
+                <details id="molecule-filter-controls" class="molecule-group" data-modes="3d cartoon" hidden><summary>Filter atoms</summary>
                   <label for="molecule-filter-type">Atom type</label>
                   <select id="molecule-filter-type"><option value="">All types</option></select>
                   <label for="molecule-filter-id">Molecule ID</label>
                   <select id="molecule-filter-id"><option value="">All molecules</option></select>
                   <button id="molecule-filter-reset" type="button">Show all atoms</button>
-                </fieldset>
-                <fieldset id="molecule-trajectory-controls" class="molecule-appearance" data-modes="3d">
-                  <legend id="label-trajectory">Trajectory</legend>
+                </details>
+                <details id="molecule-trajectory-controls" class="molecule-group" data-modes="3d"><summary id="label-trajectory">Add a trajectory</summary>
                   <label for="molecule-dump">Add a LAMMPS dump</label>
                   <input id="molecule-dump" type="file" accept=".dump,.lammpstrj,.txt">
                   <small class="tip" data-for="label-trajectory">A dump follows the open data file when the atom IDs and types match; otherwise it opens on its own. Large dumps are indexed on your computer and read one frame at a time.</small>
-                </fieldset>
-                <fieldset class="molecule-appearance" data-modes="3d cartoon">
-                  <legend id="label-bonds">Bonds</legend>
+                </details>
+                <details class="molecule-group" data-modes="3d cartoon"><summary id="label-bonds">Bonds</summary>
                   <label for="molecule-bonds">Bonds come from</label>
                   <select id="molecule-bonds"><option value="file">The structure file (fixed)</option><option value="distance">Distances, every frame</option><option value="bondfile" disabled>A bond file, every frame</option></select>
                   <div id="molecule-bond-tolerance-row" hidden>
@@ -239,18 +225,16 @@
                   <label for="molecule-bond-file">Bond file (optional)</label>
                   <input id="molecule-bond-file" type="file">
                   <small class="tip" data-for="label-bonds">From distances: two atoms are bonded when they are closer than the sum of their covalent radii plus the tolerance. Metal–metal contacts are skipped when other elements are present. This is a geometric guess, not a bond order. Bond files: fix reaxff/bonds output, or a dump local file with batom1 and batom2. The file already leaves out bonds below the cutoff set in LAMMPS; the slider can only raise it.</small>
-                </fieldset>
-                <fieldset id="molecule-reactions" class="molecule-appearance" data-modes="3d" hidden>
-                  <legend id="label-reactions">Reactions</legend>
+                </details>
+                <details id="molecule-reactions" class="molecule-group" data-modes="3d" hidden><summary id="label-reactions">Bond changes</summary>
                   <label class="molecule-box-check" for="molecule-bond-changes"><input id="molecule-bond-changes" type="checkbox" checked> Show bonds that differ from the first frame</label>
                   <label for="molecule-event-persist">A change must last (frames)</label>
                   <div class="molecule-input-row"><input id="molecule-event-persist" type="number" min="1" step="1" value="3"><button id="molecule-find-changes" type="button">Find bond changes</button></div>
                   <ol id="molecule-event-list" class="molecule-event-list"></ol>
                   <button id="molecule-events-save" type="button" hidden>Save list as CSV</button>
                   <small class="tip" data-for="label-reactions">Needs bonds from distances or a bond file. Green bonds formed and dashed red bonds broke since the first frame. The search reads every frame and ignores changes shorter than the number of frames you set. Click a result to jump to it. With distances, check that the tolerance suits your system before trusting the list.</small>
-                </fieldset>
-                <fieldset id="molecule-plots" class="molecule-appearance" data-modes="3d" hidden>
-                  <legend id="label-plots">Plots</legend>
+                </details>
+                <details id="molecule-plots" class="molecule-group" data-modes="3d" hidden><summary id="label-plots">Plots over time</summary>
                   <label for="molecule-plot-kind">Plot</label>
                   <select id="molecule-plot-kind"><option value="time">Current measurement over time</option><option value="rdf">Radial distribution g(r)</option><option value="msd">Mean squared displacement</option></select>
                   <div id="molecule-plot-groups" hidden>
@@ -260,27 +244,24 @@
                   </div>
                   <button id="molecule-plot" type="button">Make plot</button>
                   <small class="tip" data-for="label-plots">g(r) needs a fully periodic box, reaches at most half the box, and counts bonded neighbors too. It averages up to 100 evenly spaced frames (25 above 5,000 atoms). MSD averages over atoms and time origins, needs evenly spaced frames, and does not remove center-of-mass drift. Labels assume distances in Å. The plot opens beside the structure. Click a time plot to jump to that frame.</small>
-                </fieldset>
+                </details>
               </section>
               <section data-tool-panel="results" aria-label="Calculation results" hidden>
-                <div id="molecule-results-empty">
-                  <p class="molecule-color-heading">Calculation output</p>
-                  <small id="molecule-results-intro">Open the output of ORCA, Gaussian, VASP, Quantum ESPRESSO, or CP2K, an extended XYZ file with energies and forces, a LAMMPS or MACE log, or any table of numbers. You see whether it finished and converged, the energy trend, forces, orbital energies, and vibrations.</small>
-                  <div class="molecule-scene-actions"><label class="molecule-file-button">Open output <input id="molecule-results-file" type="file" multiple></label></div>
-                </div>
                 <div id="molecule-results-list"></div>
-                <fieldset id="molecule-arrows-controls" class="molecule-appearance" data-modes="3d" hidden>
-                  <legend id="label-arrows">Arrows on atoms</legend>
+                <div id="molecule-results-empty">
+                                    <small id="molecule-results-intro">Open the output of ORCA, Gaussian, VASP, Quantum ESPRESSO, or CP2K, an extended XYZ file with energies and forces, a LAMMPS or MACE log, or any table of numbers. You see whether it finished and converged, the energy trend, forces, orbital energies, and vibrations.</small>
+                  <div class="molecule-scene-actions"><label class="molecule-file-button">Open another output <input id="molecule-results-file" type="file" multiple></label></div>
+                </div>
+                <details id="molecule-arrows-controls" class="molecule-group" data-modes="3d" hidden open><summary id="label-arrows">Arrows on atoms</summary>
                   <label for="molecule-arrows">Show</label>
                   <select id="molecule-arrows"><option value="">None</option></select>
                   <label for="molecule-arrow-scale">Length <output id="molecule-arrow-scale-value">1.0×</output></label>
                   <input id="molecule-arrow-scale" type="range" min="0.2" max="5" step="0.1" value="1">
                   <small class="tip" data-for="label-arrows">At 1×, the longest arrow of the frame you were on when you turned arrows on is 2 Å. The scale then stays fixed, so frames can be compared. In large systems only the longest arrows are drawn. Atoms can also be colored by force under Style.</small>
-                </fieldset>
+                </details>
               </section>
               <section data-tool-panel="appearance" aria-label="Appearance" hidden>
-              <fieldset class="molecule-appearance" data-modes="3d cartoon">
-                <legend>Appearance</legend>
+              <details class="molecule-group" data-modes="3d cartoon" open><summary>Size and rotation</summary>
                 <label for="molecule-atom-size">Atom size <output id="molecule-atom-size-value">1.0×</output></label>
                 <input id="molecule-atom-size" type="range" min="0.3" max="2" step="0.1" value="1">
                 <label for="molecule-bond-radius">Bond radius <output id="molecule-bond-radius-value">0.14 Å</output></label>
@@ -289,12 +270,8 @@
                 <label for="molecule-spin-speed">Rotation speed <output id="molecule-spin-speed-value">1.00×</output></label>
                 <input id="molecule-spin-speed" type="range" min="0.25" max="3" step="0.25" value="1">
                 </div>
-                <label for="molecule-bond-mode">Bond colors</label>
-                <select id="molecule-bond-mode">
-                  <option value="split">Split by atom color</option>
-                  <option value="solid">Solid color</option>
-                </select>
-                <label id="molecule-bond-color-row" for="molecule-bond-color" hidden>Solid bond color <input id="molecule-bond-color" type="color" value="#b0b0b0"></label>
+              </details>
+              <details class="molecule-group" data-modes="3d cartoon"><summary>Colors</summary>
                 <label for="molecule-color-by" id="label-color-by">Color atoms by</label>
                 <select id="molecule-color-by"><option value="element">Element</option></select>
                 <small class="tip" data-for="label-color-by">Every numeric column of a dump or extended XYZ file appears here, such as charge, velocity, force, or a compute. The range stays fixed while the trajectory plays, so colors can be compared between frames.</small>
@@ -303,6 +280,12 @@
                   <label for="molecule-color-scale">Color scale</label>
                   <select id="molecule-color-scale"><option value="viridis">Viridis</option><option value="coolwarm">Blue to red</option></select>
                 </div>
+                <label for="molecule-bond-mode">Bond colors</label>
+                <select id="molecule-bond-mode">
+                  <option value="split">Split by atom color</option>
+                  <option value="solid">Solid color</option>
+                </select>
+                <label id="molecule-bond-color-row" for="molecule-bond-color" hidden>Solid bond color <input id="molecule-bond-color" type="color" value="#b0b0b0"></label>
                 <p class="molecule-color-heading">Element colors</p>
                 <label for="molecule-element-preset">Color preset</label>
                 <select id="molecule-element-preset">
@@ -341,9 +324,8 @@
                   <input id="molecule-picked-color" type="color" value="#808080" disabled>
                   <button id="molecule-picked-reset" type="button" disabled>Use element color</button>
                 </div>
-              </fieldset>
-              <fieldset id="molecule-cube-controls" class="molecule-appearance" data-modes="3d" hidden>
-                <legend id="label-cube">Orbital or density surface</legend>
+              </details>
+              <details id="molecule-cube-controls" class="molecule-group" data-modes="3d" hidden open><summary id="label-cube">Orbital or density surface</summary>
                 <label for="molecule-cube-level">Surface value <output id="molecule-cube-level-value"></output></label>
                 <input id="molecule-cube-level" type="range" min="0.02" max="0.9" step="0.01" value="0.2">
                 <label for="molecule-cube-opacity">Opacity <output id="molecule-cube-opacity-value"></output></label>
@@ -351,9 +333,8 @@
                 <label class="molecule-inline-color" for="molecule-cube-positive">Positive <input id="molecule-cube-positive" type="color" value="#2a6fbb"></label>
                 <label id="molecule-cube-negative-row" class="molecule-inline-color" for="molecule-cube-negative">Negative <input id="molecule-cube-negative" type="color" value="#d9793a"></label>
                 <small class="tip" data-for="label-cube">The surface value is in the units of the cube file. Surfaces use the standard renderer and are not stored in saved scenes.</small>
-              </fieldset>
-              <fieldset id="molecule-cartoon-settings" class="molecule-appearance" data-modes="cartoon">
-                <legend>Cartoon ball-and-stick</legend>
+              </details>
+              <details id="molecule-cartoon-settings" class="molecule-group" data-modes="cartoon" open><summary>Cartoon</summary>
                 <label for="molecule-cartoon-layout">Layout</label>
                 <select id="molecule-cartoon-layout">
                   <option value="auto">Automatic</option>
@@ -374,10 +355,8 @@
                 <label class="molecule-box-check" for="molecule-cartoon-mirror"><input id="molecule-cartoon-mirror" type="checkbox"> Mirror</label>
                 <label class="molecule-inline-color" for="molecule-cartoon-background">Background <input id="molecule-cartoon-background" type="color" value="#ffffff"></label>
                 <small>Shown when “Cartoon ball-and-stick” is the drawing style (shortcut <kbd>4</kbd>). Bonds come from the structure exactly; only the positions are redrawn, so angles and distances are not to scale. Automatic uses an RDKit 2D layout, or the 3D view for cages and large systems. Atom size, bond radius, bond and element colors, labels, and Hide hydrogens apply too.</small>
-              </fieldset>
-              <details class="molecule-disclosure" data-modes="3d cartoon"><summary>Element label settings</summary>
-              <fieldset class="molecule-appearance molecule-label-settings">
-                <legend>Element labels</legend>
+              </details>
+              <details class="molecule-group" data-modes="3d cartoon"><summary>Labels</summary>
                 <label for="molecule-label-scope">Label atoms</label>
                 <select id="molecule-label-scope"><option value="heavy">Heavy atoms</option><option value="all">All atoms, including H</option></select>
                 <label for="molecule-label-size">Font size <output id="molecule-label-size-value">16 px</output></label>
@@ -420,13 +399,9 @@
                 </div>
                 <label for="molecule-label-opacity">Background opacity <output id="molecule-label-opacity-value">0%</output></label>
                 <input id="molecule-label-opacity" type="range" min="0" max="1" step="0.05" value="0">
-                <small>Turn on “Show element labels” beside the viewer. These settings also style the selected atom label.</small>
-              </fieldset>
+                <small>Turn on “Labels” above the molecule to see these.</small>
               </details>
-              </section>
-              <section data-tool-panel="render" aria-label="Lighting and box" hidden>
-              <fieldset id="molecule-render-settings" class="molecule-appearance">
-                <legend>Lighting and rendering</legend>
+              <details id="molecule-render-settings" class="molecule-group" data-modes="3d"><summary>Lighting and quality</summary>
                 <label for="molecule-renderer" id="label-renderer">Renderer</label>
                 <select id="molecule-renderer">
                   <option value="standard">Standard</option>
@@ -519,9 +494,8 @@
                 <input id="molecule-outline-width" type="range" min="0.02" max="0.5" step="0.01" value="0.1" data-unit=" Å">
                 <label class="molecule-inline-color" for="molecule-outline-color">Outline color <input id="molecule-outline-color" type="color" value="#000000"></label>
                 </details>
-              </fieldset>
-              <fieldset id="molecule-box-controls" class="molecule-appearance" hidden>
-                <legend id="label-box">Simulation box</legend>
+              </details>
+              <details id="molecule-box-controls" class="molecule-group" data-modes="3d" hidden><summary id="label-box">Simulation box</summary>
                 <label for="molecule-wrap">Coordinates</label>
                 <select id="molecule-wrap"><option value="unwrapped">Unwrapped (whole molecules)</option><option value="wrapped">Wrapped into the box</option></select>
                 <small class="tip" data-for="label-box">Unwrapped uses the file's image flags or unwrapped coordinates. Without them, molecules cut by the box edge are joined along their bonds. Data files are read as periodic in all directions. Bonds that would cross the whole box are not drawn.</small>
@@ -529,12 +503,17 @@
                 <label for="molecule-box-radius">Edge radius <output id="molecule-box-radius-value">0.15 Å</output></label>
                 <input id="molecule-box-radius" type="range" min="0.1" max="1" step="0.05" value="0.15">
                 <label class="molecule-box-color" for="molecule-box-color">Box color <input id="molecule-box-color" type="color" value="#2a6f97"></label>
-              </fieldset>
+              </details>
               </section>
             </div>
 
             <div id="molecule-view" class="molecule-view">
               <div class="molecule-controls" aria-label="Viewer controls">
+                <select id="molecule-drawing" aria-label="Drawing style">
+                  <option value="3d">3D</option>
+                  <option value="2d">2D drawing</option>
+                  <option value="cartoon">Cartoon</option>
+                </select>
                 <select id="molecule-style" aria-label="Style" data-modes="3d">
                   <option value="ball-stick">Ball and stick</option>
                   <option value="stick">Stick</option>
@@ -542,8 +521,9 @@
                 </select>
                 <button id="molecule-reset" type="button" data-modes="3d">Fit view</button>
                 <button id="molecule-spin" type="button" aria-pressed="false" data-modes="3d" disabled>Rotate</button>
-                <button id="molecule-labels" type="button" aria-pressed="false" data-modes="3d cartoon" disabled>Show element labels</button>
-                <label class="molecule-check" for="molecule-hide-h" data-modes="3d cartoon"><input id="molecule-hide-h" type="checkbox"> Hide hydrogens</label>
+                <button id="molecule-labels" type="button" aria-pressed="false" data-modes="3d cartoon" disabled>Labels</button>
+                <button id="molecule-hydrogens" type="button" aria-pressed="false" data-modes="3d cartoon">Hide H</button>
+                <input id="molecule-hide-h" type="checkbox" aria-label="Hide hydrogens" hidden>
                 <span class="molecule-spacer"></span>
                 <a class="molecule-open-full" href="./" target="_blank" rel="noopener">Open in Molecule viewer</a>
                 <button id="molecule-plot-open" type="button" hidden>Show plot</button>
@@ -568,8 +548,9 @@
               <label class="molecule-check" for="molecule-legend-export" data-modes="3d"><input id="molecule-legend-export" type="checkbox" checked> Include the color legend</label>
               <small class="molecule-export-note" data-modes="3d">SVG and PDF embed the shaded PNG; atoms and bonds are not individually editable. Your browser may limit large image sizes.</small>
               <small class="molecule-export-note" data-modes="2d cartoon">SVG is a true vector drawing. Transparent background applies to PNG and SVG; PDF is always on white.</small>
-              <fieldset class="molecule-animation" data-modes="3d">
-                <legend id="label-animation">Video or GIF</legend>
+              <details class="molecule-disclosure" data-modes="3d">
+                <summary id="label-animation">Video or GIF</summary>
+                <div class="molecule-animation">
                 <label id="molecule-animation-content-row" for="molecule-animation-content" hidden>Show <select id="molecule-animation-content"><option value="rotation">Rotation</option><option value="trajectory">Trajectory</option><option value="both">Trajectory while rotating</option></select></label>
                 <label for="molecule-animation-from">From <input id="molecule-animation-from" type="number" min="-720" max="720" step="1" value="0">°</label>
                 <label for="molecule-animation-to">To <input id="molecule-animation-to" type="number" min="-720" max="720" step="1" value="360">°</label>
@@ -581,7 +562,17 @@
                 <button id="molecule-save-gif" type="button" disabled>Save GIF</button>
                 <button id="molecule-save-video" type="button" disabled>Save video</button>
                 <small class="tip" data-for="label-animation">Trajectory plays every frame of the file within the chosen duration. Rotation sweeps right to left across the preview from your current view. Drag the molecule to set its starting orientation. Oscillate reaches “To” halfway through the duration, then returns to “From”. Preview restores your view afterward. Each frame is rendered at the chosen width, and labels scale with it. Video is encoded frame by frame as MP4 for big screens; height follows the viewer's shape, so widen the window for widescreen output. GIF is limited to 1920 px, 12 fps, and 256 colors.</small>
-              </fieldset>
+                </div>
+              </details>
+              <details class="molecule-disclosure"><summary>Share or save your work</summary>
+                <div class="molecule-scene-actions">
+                  <button id="molecule-share" type="button" disabled>Copy link</button>
+                  <button id="molecule-embed" type="button" disabled>Copy embed code</button>
+                </div>
+                <small id="molecule-share-note" class="molecule-export-note">Examples, SMILES, and web addresses have a link. Files from your computer stay there, so they have none.</small>
+                <div class="molecule-scene-actions"><button id="molecule-scene-save" type="button" disabled>Save scene</button></div>
+                <small class="molecule-export-note">A scene keeps the structure and its look in one file. Open it later with “Open files”.</small>
+              </details>
                   </div>
                 </details>
                 <button id="molecule-fullscreen" type="button" aria-pressed="false">Fullscreen</button>
@@ -597,17 +588,23 @@
               <section id="molecule-plot-panel" class="molecule-plot-panel" aria-label="Plot" hidden>
                 <div class="molecule-plot-bar">
                   <select id="molecule-plot-data" aria-label="Data to plot"></select>
+                  <label id="molecule-plot-show-row" for="molecule-plot-show">Show <select id="molecule-plot-show"></select></label>
                   <details class="molecule-menu is-plain"><summary>Axes</summary>
                     <div class="molecule-menu-body molecule-plot-menu">
                       <label for="molecule-plot-x">Horizontal</label><select id="molecule-plot-x"></select>
-                      <p class="molecule-color-heading">Vertical</p>
+                      <label id="molecule-plot-time-row" for="molecule-plot-time-unit">Time in <select id="molecule-plot-time-unit"><option value="auto">Automatic</option><option value="fs">fs</option><option value="ps">ps</option><option value="ns">ns</option><option value="µs">µs</option></select></label>
+                      <label id="molecule-plot-step-row" for="molecule-plot-timestep">Timestep (<span id="molecule-plot-step-unit">fs</span>) <input id="molecule-plot-timestep" type="number" min="0" step="any"></label>
+                      <small id="molecule-plot-step-help"></small>
+                      <label id="molecule-plot-zero-row" class="molecule-check" for="molecule-plot-from-zero"><input id="molecule-plot-from-zero" type="checkbox"> Start at zero</label>
+                      <p class="molecule-color-heading">Vertical (tick several to compare)</p>
                       <div id="molecule-plot-y" class="molecule-plot-columns"></div>
+                      <p id="molecule-plot-energy-heading" class="molecule-color-heading">Units</p>
+                      <label id="molecule-plot-unit-row" for="molecule-plot-unit">Unit <select id="molecule-plot-unit"><option value="eV">eV</option><option value="meV">meV</option><option value="kcal/mol">kcal/mol</option><option value="kJ/mol">kJ/mol</option><option value="Eh">Hartree</option></select></label>
+                      <label id="molecule-plot-relative-row" for="molecule-plot-relative">Zero at <select id="molecule-plot-relative"><option value="none">absolute</option><option value="first">first</option><option value="last">last</option><option value="lowest">lowest</option></select></label>
+                      <label id="molecule-plot-atom-row" class="molecule-check" for="molecule-plot-atom"><input id="molecule-plot-atom" type="checkbox"> per atom</label>
                       <div id="molecule-plot-compare-row"><label class="molecule-check" for="molecule-plot-compare"><input id="molecule-plot-compare" type="checkbox"> Compare all open files</label></div>
                     </div>
                   </details>
-                  <label id="molecule-plot-unit-row" for="molecule-plot-unit">Unit <select id="molecule-plot-unit"><option value="eV">eV</option><option value="meV">meV</option><option value="kcal/mol">kcal/mol</option><option value="kJ/mol">kJ/mol</option><option value="Eh">Hartree</option></select></label>
-                  <label id="molecule-plot-relative-row" for="molecule-plot-relative">Zero at <select id="molecule-plot-relative"><option value="none">absolute</option><option value="first">first</option><option value="last">last</option><option value="lowest">lowest</option></select></label>
-                  <label id="molecule-plot-atom-row" class="molecule-check" for="molecule-plot-atom"><input id="molecule-plot-atom" type="checkbox"> per atom</label>
                   <span class="molecule-spacer"></span>
                   <details class="molecule-menu is-plain"><summary>Customize</summary>
                     <div class="molecule-menu-body molecule-plot-menu">
@@ -674,7 +671,7 @@
         </div>
         <script defer src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.0.4/3Dmol-min.js"></script>
         <script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-        <script type="module" src="assets/molecule-viewer.mjs?v=17"></script>
+        <script type="module" src="assets/molecule-viewer.mjs?v=18"></script>
       </div>
     </main>
 

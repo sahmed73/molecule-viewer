@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
     <!-- The website's own stylesheet: this page is served at sahmed73.github.io/molecule-viewer/. -->
     <link rel="stylesheet" href="/assets/main.css">
-    <link rel="stylesheet" href="assets/molecule-viewer.css?v=10">
+    <link rel="stylesheet" href="assets/molecule-viewer.css?v=11">
     <script type="module" src="assets/site-chrome.mjs"></script>
   </head>
 
@@ -48,7 +48,7 @@
         <p>The <a href="./">molecule viewer</a> shows molecules, crystals, and simulation trajectories in your browser. Files you choose from your computer are read on your computer and are not uploaded. A SMILES string is different: for a 3D view it is sent to a small RDKit server that returns the coordinates.</p>
 
         <h2 id="open">Open files</h2>
-        <p>Choose files in the Open panel or drop them onto the viewer. A structure, its trajectory, and its bond file can be opened together.</p>
+        <p>Press “Open files” or drop files onto the viewer. A structure, its trajectory, and its bond file can be opened together.</p>
         <table>
           <thead><tr><th>File</th><th>Notes</th></tr></thead>
           <tbody>
@@ -70,7 +70,7 @@
         <p>With distances or a bond file, bonds that formed since the first frame are green and bonds that broke are dashed red. “Find bond changes” reads every frame and lists changes that last at least the number of frames you set, so vibrations are left out. Click a result to jump to that frame, or save the list as CSV. Before you rely on the list, try more than one tolerance and look at the frames yourself.</p>
 
         <h2 id="results">Calculation results</h2>
-        <p>Open an output file in the Results panel, or drop it anywhere. The panel shows whether the run finished, whether the program reported convergence, the final energy, orbital energies, and thermochemistry when the file has them. “Converged” always means that the program said so. The viewer never judges it from the curve.</p>
+        <p>Open an output file like any other file. A Results tab then appears and shows whether the run finished, whether the program reported convergence, the final energy, orbital energies, and thermochemistry when the file has them. “Converged” always means that the program said so. The viewer never judges it from the curve.</p>
         <ul>
           <li><strong>Optimizations:</strong> energy, forces, and each convergence criterion divided by its threshold, step by step. Click a point to see that geometry.</li>
           <li><strong>SCF:</strong> the energy change of every cycle, which also shows why a run that stopped did not converge.</li>
@@ -91,19 +91,20 @@
           <li><strong>Radial distribution g(r).</strong> Needs a periodic box and reaches at most half of it. Bonded neighbors are counted too. Long trajectories are sampled evenly, up to 100 frames, or 25 above 5,000 atoms.</li>
           <li><strong>Mean squared displacement.</strong> Averaged over atoms and time origins. Frames should be evenly spaced. Center-of-mass drift is not removed. Without unwrapped coordinates, positions are joined between frames, which fails if an atom moves more than half a box between frames.</li>
         </ul>
-        <p>Plots label distances in Å and times in timesteps. If your simulation uses other units, relabel them. For published numbers, compare with an established tool.</p>
+        <p>Plots label distances in Å. If your simulation uses other units, relabel them. For published numbers, compare with an established tool.</p>
 
         <h3 id="plotter">Working with a plot</h3>
-        <p>Every plot opens beside the structure. Drag to zoom and double-click to reset. Axes chooses the columns and can put all open files in one plot. Energies can be shown in eV, meV, kcal/mol, kJ/mol, or Hartree, relative to the first, last, or lowest value, and per atom. Customize sets the size, fonts, lines, colors, limits, tick intervals, log scale, and running average, with ready styles for publications, slides, and small paper figures. Your choices are kept in your browser.</p>
+        <p><strong>Time axis:</strong> choose Time under Axes and pick fs, ps, ns, or µs. For a LAMMPS log the timestep is read from the file. A trajectory holds only step numbers, so type the timestep from your input script. A log with several <code>run</code> commands gives one plot per run and one with all runs together. There, time carries on from run to run, also after <code>reset_timestep</code> or a new timestep, and minimization steps are left out because they are not time.</p>
+        <p>Every plot opens beside the structure. The Show menu picks the quantity. Drag to zoom and double-click to reset. Axes chooses the columns and units, and can put all open files in one plot. Energies can be shown in eV, meV, kcal/mol, kJ/mol, or Hartree, relative to the first, last, or lowest value, and per atom. Customize sets the size, fonts, lines, colors, limits, tick intervals, log scale, and running average, with ready styles for publications, slides, and small paper figures. Your choices are kept in your browser.</p>
         <p>Save plot gives a PNG at 300, 600, or 1200 dpi, an SVG with editable text, the data as CSV, or a matplotlib script that redraws the plot from that CSV.</p>
 
         <h2 id="export">Export</h2>
-        <p>Export saves PNG, SVG, PDF, GIF, and video. Video and GIF can show a rotation, the trajectory, or both. “Save scene” stores the structure, camera, and settings in a file you can open later. For a dump it keeps the current frame.</p>
+        <p>Export saves PNG, SVG, PDF, GIF, and video. Video and GIF can show a rotation, the trajectory, or both. “Save scene”, under “Share or save your work”, stores the structure, camera, and settings in a file you can open later with “Open files”. For a dump it keeps the current frame.</p>
 
         <h2 id="share">Links and embedding</h2>
         <p>Files on the web can be opened by address if their site allows it, as GitHub and RCSB do. Your browser fetches them directly. The address goes in the link, so anyone with the link can open the same files:</p>
         <pre><code>https://shihabahmed.com/molecule-viewer/?url=FILE_ADDRESS&amp;traj=DUMP_ADDRESS</code></pre>
-        <p>“Copy embed code” gives an HTML frame for your own page. It is the same link with <code>&amp;embed=1</code>.</p>
+        <p>“Copy embed code”, in the Export menu, gives an HTML frame for your own page. It is the same link with <code>&amp;embed=1</code>.</p>
 
         <h2 id="cite">How to cite</h2>
         <p>If the viewer helped with a figure or an analysis, you can cite it as:</p>

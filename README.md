@@ -95,7 +95,7 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
   measurement, and visual controls. A locally indexed dump is not embedded: reopen it
   after restoring the scene to resume playback. Older embedded trajectories still restore.
   Scene files larger than 25 MB cannot be restored.
-- The Examples dropdown lists the MOL files in `assets/examples/`; each `<option>` in
+- The “More molecules” dropdown lists the MOL files in `assets/examples/`; each `<option>` in
   `index.html` names its file. Lubricant examples: PAO, ZDDP (dibutyl, with an
   illustrative Zn–S arrangement), ZDDP (sec-hexyl and diisopropyl), ADPA
   (dioctyl and a selected di-C9 stereoisomer), n-hexadecane, and n-octylamine. Well-known molecules
@@ -103,7 +103,7 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
   SMILES with RDKit 3D coordinates. `scripts/make_examples.py` rebuilds every example
   except PAO, ZDDP (dibutyl), and ADPA (dioctyl), and checks everyday molecules against
   its PubChem InChIKey (needs `pip install rdkit`).
-- The Drawing style menu (3D, 2D drawing, or cartoon) applies to examples, SMILES, and
+- The first toolbar menu (3D, 2D drawing, or cartoon) applies to examples, SMILES, and
   files, and changing it redraws what is loaded. Controls marked with `data-modes` in
   `index.html` are hidden by CSS unless they apply to the style on screen.
 - SMILES in 3D or cartoon style goes to an RDKit service on Render for a 3D structure

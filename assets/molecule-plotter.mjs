@@ -2,17 +2,33 @@
 // Datasets come from molecule-results.mjs or from the Analyze panel; drawing is in molecule-chart.mjs.
 import {renderChart, chartStyles, palettes, chartPng, chartTable, chartPython, runningAverage, seriesStatistics} from './molecule-chart.mjs?v=1';
 import {toCsv} from './molecule-plots.mjs?v=3';
+import {runTimes} from './molecule-results.mjs?v=2';
 
 const energyUnits = {eV: 1, meV: 1000, 'kcal/mol': 23.060547830619, 'kJ/mol': 96.48533212331, Eh: 1 / 27.211386245988};
 const forceUnits = {eV: ['eV/Å', 1], meV: ['meV/Å', 1000], 'kcal/mol': ['kcal/mol/Å', energyUnits['kcal/mol']], 'kJ/mol': ['kJ/mol/Å', energyUnits['kJ/mol']], Eh: ['Eh/bohr', 0.529177210903 / 27.211386245988]};
+// Femtoseconds in one unit. Automatic picks the unit that keeps the numbers short.
+const timeUnits = {fs: 1, ps: 1e3, ns: 1e6, 'µs': 1e9};
+export const bestTimeUnit = femtoseconds => femtoseconds >= 1e9 ? 'µs' : femtoseconds >= 1e6 ? 'ns' : femtoseconds >= 1e3 ? 'ps' : 'fs';
+
+// Time for the rows of a dataset, in fs (or in reduced units), or null while the timestep is not known.
+export function clockColumn(clock, {timestep = null, fromZero = false} = {}) {
+  const chosen = clock.runs.filter((run, i) => (clock.pick === null || clock.pick === i) && !run.minimize);
+  if (!timestep && !clock.runs.every(run => run.minimize || run.dt)) return null;
+  const times = runTimes(clock.runs, timestep); let values = clock.pick === null ? times.flat() : times[clock.pick];
+  if (clock.lag) values = clock.runs[0].steps.map(step => step * (timestep || clock.runs[0].dt));
+  if (fromZero) { const start = values.find(Number.isFinite) ?? 0; values = values.map(v => v - start); }
+  return chosen.length ? {key: 'clock', label: clock.lag ? 'Lag time' : 'Time', kind: 'time', unit: clock.reduced ? 'τ' : '', reduced: !!clock.reduced, values} : null;
+}
+
 const stored = 'molecule-chart-style', styleKeys = ['width', 'height', 'labelSize', 'tickSize', 'legendSize', 'axisWidth', 'lineWidth', 'markerSize'];
 const say = value => !Number.isFinite(value) ? '—' : value !== 0 && (Math.abs(value) >= 1e6 || Math.abs(value) < 1e-3) ? value.toExponential(3) : String(Number(value.toPrecision(Math.abs(value) >= 1e4 ? 9 : 5)));
 export const sameScale = (a, b) => a.kind === b.kind && (a.kind !== 'plain' || a.unit === b.unit);
 
 // Values of one column in the chosen units, and the axis label that goes with them.
-export function scaleColumn(column, {energyUnit = 'eV', relative = 'none', perAtom = false} = {}) {
+export function scaleColumn(column, {energyUnit = 'eV', relative = 'none', perAtom = false, timeUnit = 'fs'} = {}) {
   let values = column.values, {unit} = column, label = column.label, factor = 1;
   if (column.kind === 'energy') { factor = energyUnits[energyUnit]; unit = energyUnit; } else if (column.kind === 'force') [unit, factor] = forceUnits[energyUnit];
+  if (column.kind === 'time' && !column.reduced) { unit = timeUnit; factor = 1 / timeUnits[timeUnit]; }
   if (column.perAtom) unit += '/atom';
   const atoms = perAtom && column.absolute ? column.atoms : null;
   if (atoms) { values = values.map((v, i) => v / (Array.isArray(atoms) ? atoms[i] : atoms)); unit += '/atom'; }
@@ -26,7 +42,7 @@ export function scaleColumn(column, {energyUnit = 'eV', relative = 'none', perAt
 
 export function createPlotter({$, download, message, showFrame, currentFrame, layoutChanged}) {
   const panel = $('molecule-plot-panel'), holder = $('molecule-plot-canvas'), tip = $('molecule-plot-tip');
-  let datasets = [], active = null, view = {}, drawn = null, chart = null, drag = null, dpi = 600;
+  let datasets = [], active = null, view = {}, drawn = null, chart = null, drag = null, dpi = 600, typedStep = null;
   let style = {preset: 'publication', ...chartStyles.publication, font: 'Arial', palette: 'house', legend: 'above', minor: true, grid: false, transparent: false};
   try {
     const saved = JSON.parse(localStorage.getItem(stored) || 'null');
@@ -34,21 +50,31 @@ export function createPlotter({$, download, message, showFrame, currentFrame, la
   } catch { /* storage is off or damaged: the defaults stay */ }
   const saveStyle = () => { try { localStorage.setItem(stored, JSON.stringify(style)); } catch { /* storage is off */ } };
 
-  const columnOf = key => active.columns.find(c => c.key === key);
+  const isTime = source => !!source.clock && view.x === 'clock';
+  // The horizontal column. Time falls back to steps until the timestep is known.
+  const horizontal = source => isTime(source) ? clockColumn(source.clock, {timestep: view.timestep, fromZero: view.fromZero}) || source.columns.find(c => c.key === (source.clock.steps || 'Step')) : source.columns.find(c => c.key === view.x);
+  const columnOf = key => key === 'clock' ? horizontal(active) : active.columns.find(c => c.key === key);
   const partners = () => active.source ? datasets.filter(d => d.id === active.id && d.source !== active.source && active.y.length) : [];
 
   function choose(dataset, keep = false) {
     active = dataset;
     if (!dataset) return refresh();
-    if (!keep) view = {x: dataset.x, y: [...dataset.y], energyUnit: dataset.energyUnit || 'eV', relative: dataset.relative || 'none', perAtom: !!dataset.perAtom, logY: !!dataset.logY, reverseX: !!dataset.reverseX, limits: {}, intervals: {}, colors: {}, average: 1, compare: false, markers: 'auto', xLabel: '', yLabel: ''};
+    if (!keep) view = {x: dataset.x, y: [...dataset.y], energyUnit: dataset.energyUnit || 'eV', relative: dataset.relative || 'none', perAtom: !!dataset.perAtom, logY: !!dataset.logY, reverseX: !!dataset.reverseX, limits: {}, intervals: {}, colors: {}, average: 1, compare: false, markers: 'auto', xLabel: '', yLabel: '', timeUnit: 'auto', timestep: dataset.clock?.runs.some(run => !run.minimize && !run.dt) ? typedStep : null, fromZero: false};
     refresh();
+  }
+
+  function timeUnit(sources) {
+    if (view.timeUnit !== 'auto') return view.timeUnit;
+    let longest = 0; for (const source of sources) { const c = horizontal(source); if (c?.kind === 'time') for (const v of c.values) if (Math.abs(v) > longest) longest = Math.abs(v); }
+    return bestTimeUnit(longest);
   }
 
   function build() {
     const settings = {energyUnit: view.energyUnit, relative: view.relative, perAtom: view.perAtom}, sources = [active, ...(view.compare ? partners() : [])];
+    settings.timeUnit = timeUnit(sources);
     const series = [], labels = []; let xLabel = '';
     for (const source of sources) {
-      const find = key => source.columns.find(c => c.key === key), xColumn = find(view.x); if (!xColumn) continue;
+      const find = key => source.columns.find(c => c.key === key), xColumn = horizontal(source); if (!xColumn || (isTime(active) && xColumn.kind !== horizontal(active).kind)) continue;
       const x = scaleColumn(xColumn, settings); xLabel ||= x.text;
       for (const key of view.y) {
         const column = find(key); if (!column) continue;
@@ -71,10 +97,15 @@ export function createPlotter({$, download, message, showFrame, currentFrame, la
     if (panel.hidden !== wasHidden) layoutChanged();
     $('molecule-plot-open').hidden = !active || !panel.hidden;
     if (!active) { holder.replaceChildren(); return; }
-    const select = $('molecule-plot-data'), many = new Set(datasets.map(d => d.source)).size > 1;
-    select.replaceChildren(...datasets.map((d, i) => new Option(many ? `${d.source}: ${d.name}` : d.name, i))); select.value = datasets.indexOf(active);
-    const x = $('molecule-plot-x'); x.replaceChildren(...active.columns.map(c => new Option(c.label, c.key))); x.value = view.x;
-    $('molecule-plot-y').replaceChildren(...active.columns.filter(c => c.key !== view.x).map(c => {
+    const select = $('molecule-plot-data'), files = [...new Set(datasets.map(d => d.source))];
+    const optionsOf = file => datasets.flatMap((d, i) => d.source === file ? [new Option(d.name, i)] : []);
+    select.replaceChildren(...(files.length > 1 ? files.map(file => { const group = document.createElement('optgroup'); group.label = file || 'Plot'; group.append(...optionsOf(file)); return group; }) : optionsOf(files[0])));
+    select.hidden = datasets.length < 2; select.value = datasets.indexOf(active);
+    const x = $('molecule-plot-x'); x.replaceChildren(...(active.clock ? [new Option(active.clock.lag ? 'Lag time' : 'Time', 'clock')] : []), ...active.columns.map(c => new Option(c.label, c.key))); x.value = view.x;
+    const vertical = active.columns.filter(c => c.key !== view.x && !(isTime(active) && c.key === (active.clock.steps || 'Step'))), show = $('molecule-plot-show');
+    show.replaceChildren(...(view.y.length > 1 ? [new Option(`${view.y.length} columns`, '')] : []), ...vertical.map(c => new Option(c.label, c.key))); show.value = view.y.length > 1 ? '' : view.y[0];
+    $('molecule-plot-show-row').hidden = vertical.length < 2 || !!active.parity;
+    $('molecule-plot-y').replaceChildren(...vertical.map(c => {
       const label = document.createElement('label'), input = document.createElement('input'); label.className = 'molecule-check'; input.type = 'checkbox'; input.checked = view.y.includes(c.key);
       input.addEventListener('change', () => {
         // One axis holds one kind of quantity, so an incompatible column replaces the others.
@@ -84,10 +115,17 @@ export function createPlotter({$, download, message, showFrame, currentFrame, la
       });
       label.append(input, c.label); return label;
     }));
-    const chosen = [view.x, ...view.y].map(columnOf).filter(Boolean), scaled = chosen.some(c => c.kind !== 'plain'), absolute = view.y.map(columnOf).some(c => c?.absolute);
+    const chosen = [view.x, ...view.y].map(columnOf).filter(Boolean), scaled = chosen.some(c => c.kind === 'energy' || c.kind === 'force'), absolute = view.y.map(columnOf).some(c => c?.absolute);
+    const shown = columnOf(view.x), waiting = isTime(active) && shown?.kind !== 'time', steps = isTime(active) ? active.clock.runs.filter(run => !run.minimize).map(run => run.dt) : [], same = steps.length && steps.every(dt => dt === steps[0]) ? steps[0] : null;
+    $('molecule-plot-time-row').hidden = shown?.kind !== 'time' || shown.reduced; $('molecule-plot-time-unit').value = view.timeUnit;
+    $('molecule-plot-step-row').hidden = !isTime(active); $('molecule-plot-step-unit').textContent = active.clock?.reduced ? 'τ' : 'fs';
+    const typed = $('molecule-plot-timestep'); if (typed !== document.activeElement) typed.value = view.timestep ?? ''; typed.placeholder = same ? `${Number(same.toPrecision(6))}` : waiting ? 'type it here' : 'from the log';
+    $('molecule-plot-step-help').hidden = !isTime(active); $('molecule-plot-step-help').textContent = waiting ? 'This file does not give the timestep. Enter the value from your input script.' : view.timestep ? 'Using your value. Clear it to go back.' : 'Read from the file. Type another value to change it.';
+    $('molecule-plot-zero-row').hidden = shown?.kind !== 'time' || !!active.clock?.lag || !isTime(active); $('molecule-plot-from-zero').checked = view.fromZero;
     $('molecule-plot-unit-row').hidden = !scaled; $('molecule-plot-unit').value = view.energyUnit;
     $('molecule-plot-relative-row').hidden = !absolute; $('molecule-plot-relative').value = view.relative;
     $('molecule-plot-atom-row').hidden = !absolute || !view.y.some(key => columnOf(key)?.atoms); $('molecule-plot-atom').checked = view.perAtom;
+    $('molecule-plot-energy-heading').hidden = !scaled && !absolute;
     $('molecule-plot-compare-row').hidden = !partners().length; $('molecule-plot-compare').checked = view.compare;
     draw(); syncStyleControls();
   }
@@ -144,7 +182,7 @@ export function createPlotter({$, download, message, showFrame, currentFrame, la
     const hit = nearest(at); tip.hidden = !hit; drawn.dot.setAttribute('visibility', hit ? 'visible' : 'hidden'); if (!hit) return;
     const x = hit.s.x[hit.i], y = hit.s.y[hit.i], frame = frameOf(hit.i), rect = holder.getBoundingClientRect(), svg = holder.querySelector('svg').getBoundingClientRect();
     drawn.dot.setAttribute('cx', drawn.toX(x)); drawn.dot.setAttribute('cy', drawn.toY(y));
-    tip.textContent = `${chart.xLabel}: ${say(x)}\n${chart.series.filter(s => !s.faint).length > 1 ? hit.s.name : chart.yLabel}: ${say(y)}${frame >= 0 ? `\nClick to show frame ${frame + 1}` : ''}`;
+    tip.textContent = `${active.parts && !view.compare ? `${active.parts[hit.i]}\n` : ''}${chart.xLabel}: ${say(x)}\n${chart.series.filter(s => !s.faint).length > 1 ? hit.s.name : chart.yLabel}: ${say(y)}${frame >= 0 ? `\nClick to show frame ${frame + 1}` : ''}`;
     const left = svg.left - rect.left + drawn.toX(x) / drawn.width * svg.width; tip.style.left = `${Math.min(left + 10, rect.width - tip.offsetWidth - 4)}px`; tip.style.top = `${Math.max(0, svg.top - rect.top + drawn.toY(y) / drawn.height * svg.height - tip.offsetHeight - 10)}px`;
   });
   holder.addEventListener('pointerleave', () => { tip.hidden = true; drawn?.dot.setAttribute('visibility', 'hidden'); });
@@ -157,8 +195,19 @@ export function createPlotter({$, download, message, showFrame, currentFrame, la
   holder.addEventListener('dblclick', () => { view.limits = {}; refresh(); });
 
   // Choices above the plot.
-  $('molecule-plot-data').addEventListener('change', event => choose(datasets[Number(event.target.value)]));
-  $('molecule-plot-x').addEventListener('change', event => { view.x = event.target.value; view.y = view.y.filter(key => key !== view.x); if (!view.y.length) view.y = [active.columns.find(c => c.key !== view.x).key]; view.limits = {}; view.xLabel = ''; refresh(); });
+  $('molecule-plot-data').addEventListener('change', event => {
+    const next = datasets[Number(event.target.value)], before = view, from = active;
+    choose(next);
+    // Another run of the same log keeps the quantity and the units on screen.
+    if (!(next.clock && from.clock && next.source === from.source && before.y.every(key => next.columns.some(c => c.key === key)))) return;
+    view = {...view, y: [...before.y], x: before.x === 'clock' || next.columns.some(c => c.key === before.x) ? before.x : view.x, energyUnit: before.energyUnit, relative: before.relative, perAtom: before.perAtom, timeUnit: before.timeUnit, timestep: before.timestep, fromZero: before.fromZero}; refresh();
+  });
+  $('molecule-plot-show').addEventListener('change', event => { if (!event.target.value) return; view.y = [event.target.value]; view.limits = {...view.limits, yMin: undefined, yMax: undefined}; view.intervals = {...view.intervals, y: undefined}; view.yLabel = ''; refresh(); });
+  $('molecule-plot-x').addEventListener('change', event => { view.x = event.target.value; view.y = view.y.filter(key => key !== view.x); if (!view.y.length) view.y = [active.columns.find(c => c.key !== view.x).key]; view.limits = {}; view.intervals = {...view.intervals, x: undefined}; view.xLabel = ''; refresh(); if (isTime(active) && columnOf('clock')?.kind !== 'time') $('molecule-plot-timestep').focus(); });
+  const newTime = change => event => { change(event.target); view.limits = {...view.limits, xMin: undefined, xMax: undefined}; view.intervals = {...view.intervals, x: undefined}; refresh(); };
+  $('molecule-plot-time-unit').addEventListener('change', newTime(input => { view.timeUnit = input.value; }));
+  $('molecule-plot-from-zero').addEventListener('change', newTime(input => { view.fromZero = input.checked; }));
+  $('molecule-plot-timestep').addEventListener('input', newTime(input => { const value = Number(input.value); view.timestep = value > 0 && Number.isFinite(value) ? value : null; typedStep = view.timestep; }));
   $('molecule-plot-unit').addEventListener('change', event => { view.energyUnit = event.target.value; view.limits = {}; view.intervals = {}; refresh(); });
   $('molecule-plot-relative').addEventListener('change', event => { view.relative = event.target.value; view.limits = {}; refresh(); });
   $('molecule-plot-atom').addEventListener('change', event => { view.perAtom = event.target.checked; view.limits = {}; refresh(); });

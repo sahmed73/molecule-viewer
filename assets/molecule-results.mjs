@@ -518,6 +518,22 @@ function hessReader() {
   }};
 }
 
+// Femtoseconds in one time unit of each LAMMPS unit style, and the timestep LAMMPS uses when the input sets none.
+const lammpsTimes = {real: [1, 1], metal: [1000, 0.001], electron: [1, 0.001], si: [1e15, 1e-8], cgs: [1e15, 1e-8], micro: [1e9, 2], nano: [1e6, 0.00045], lj: [null, 0.005]};
+
+// Time at every row of every run. runs: [{steps, dt, minimize, reset}]; dt overrides the timestep of all runs.
+// Time carries on from run to run, also after reset_timestep. Minimization steps are not time, so they get NaN.
+export function runTimes(runs, dt = null) {
+  let clock = null, last = null;
+  return runs.map(({steps, dt: own, minimize, reset}) => {
+    if (minimize) { clock ??= 0; last = steps.at(-1); return steps.map(() => NaN); }
+    const size = dt || own; if (!size) { clock = NaN; last = steps.at(-1); return steps.map(() => NaN); }
+    const first = steps[0], start = clock === null ? first * size : clock + (reset || first < last ? 0 : (first - last) * size);
+    clock = start + (steps.at(-1) - first) * size; last = steps.at(-1);
+    return steps.map(step => start + (step - first) * size);
+  });
+}
+
 const lammpsUnits = {
   real: {energy: 1 / KCAL, energyName: 'kcal/mol', press: 'atm', length: 'Å', density: 'g/cm³', time: 'fs'},
   metal: {energy: 1, energyName: 'eV', press: 'bar', length: 'Å', density: 'g/cm³', time: 'ps'},
@@ -531,9 +547,9 @@ export function lammpsColumn(name, values, style) {
   return column(name, label, values, {unit});
 }
 function lammpsLogReader() {
-  let header = null, rows = [], style = 'lj', error = '', finished = false, expect = false, multi = false, version = '', atoms = '';
+  let header = null, rows = [], style = 'lj', styleSeen = false, dt = null, minimize = false, reset = false, adaptive = false, error = '', finished = false, expect = false, multi = false, version = '', atoms = '';
   const runs = [], warnings = new Set();
-  const close = () => { if (header && rows.length) runs.push({header, rows}); header = null; rows = []; };
+  const close = () => { if (header && rows.length) { runs.push({header, rows, dt, minimize, reset}); reset = false; } header = null; rows = []; };
   const line = text => {
     const trimmed = text.trim(), parts = trimmed.split(/\s+/);
     if (header) {
@@ -544,7 +560,13 @@ function lammpsLogReader() {
     let m;
     if (/^Per MPI rank memory|^Memory usage per processor/.test(trimmed)) { close(); expect = true; }
     else if (expect || (/^Step\b/.test(trimmed) && parts.length > 1)) { expect = false; if (/^-+ Step/.test(trimmed)) multi = true; else if (parts.length > 1 && !numeric(parts[0])) { close(); header = parts; } }
-    else if ((m = trimmed.match(/^units\s+(\w+)/))) style = m[1];
+    else if ((m = trimmed.match(/^(?:units\s+|Unit style\s*:\s*)(\w+)/))) { style = m[1]; styleSeen = true; }
+    else if ((m = trimmed.match(/^(?:timestep\s+|Time step\s*:\s*)(\S+)/))) { if (Number(m[1]) > 0) dt = Number(m[1]); }
+    else if (/^Setting up Verlet run|^Setting up r-RESPA run|^run\s/.test(trimmed)) minimize = false;
+    else if (/^minimize(\/kk)?\s|^Setting up \S+ style minimization/.test(trimmed)) minimize = true;
+    else if (/^Minimization stats/.test(trimmed)) { if (runs.length) runs.at(-1).minimize = true; minimize = false; }
+    else if (/^reset_timestep\s/.test(trimmed)) reset = true;
+    else if (/^fix\s.*\sdt\/reset\s/.test(trimmed)) adaptive = true;
     else if ((m = trimmed.match(/^LAMMPS \((.+?)\)/))) version = m[1];
     else if (/^ERROR/.test(trimmed)) error = trimmed.replace(/ \(src\/.*$/, '');
     else if (/^WARNING/.test(trimmed)) warnings.add(trimmed.replace(/^WARNING:\s*/, '').replace(/ \(src\/.*$|\s*\(\.\.\/.*$/, ''));
@@ -553,21 +575,36 @@ function lammpsLogReader() {
   return {line, done() {
     close();
     if (!runs.length) throw new Error(error ? `LAMMPS stopped before writing any thermo output: ${error}` : multi ? 'This log uses multi-line thermo output. Only one-line thermo output is supported.' : 'No thermo output found in this LAMMPS log.');
-    const make = ({header: names, rows: data}, id, name) => {
-      const columns = names.map((key, c) => lammpsColumn(key, data.map(row => row[c]), style)), pick = ['PotEng', 'TotEng', 'Temp'].find(key => names.includes(key)) || names.find(key => key !== 'Step') || names[0];
-      return {id, name, columns, energyUnit: lammpsUnits[style]?.energyName, x: names.includes('Step') ? 'Step' : names[0], y: [pick], relative: 'none', frames: false};
+    const [femto, usual] = lammpsTimes[style] || [null, null], clocked = runs.every(r => r.header.includes('Step')) && !runs.some(r => r.header.includes('Time'));
+    // A log that shows the units command but no timestep command used the default.
+    const assumed = clocked && !adaptive && styleSeen && dt === null && usual ? usual : null, inside = femto || 1;
+    const clocks = runs.map(r => ({steps: clocked ? r.rows.map(row => row[r.header.indexOf('Step')]) : [], dt: adaptive ? null : (r.dt ?? dt ?? assumed) * inside || null, minimize: r.minimize, reset: r.reset}));
+    const make = ({header: names, rows: data}, id, name, pick = null) => {
+      const columns = names.map((key, c) => {
+        const made = lammpsColumn(key, data.map(row => row[c]), style);
+        return key === 'Time' && lammpsTimes[style] ? {...made, kind: 'time', unit: femto ? '' : 'τ', reduced: !femto, values: made.values.map(v => v * inside)} : made;
+      });
+      const y = ['PotEng', 'TotEng', 'Temp'].find(key => names.includes(key)) || names.find(key => key !== 'Step') || names[0];
+      const moves = clocked && clocks.some((c, i) => (pick === null || pick === i) && !c.minimize), clock = moves ? {runs: clocks, pick, reduced: !femto && style === 'lj'} : null;
+      return {id, name, columns, clock, energyUnit: lammpsUnits[style]?.energyName, x: clock && clocks.every(c => c.dt || c.minimize) ? 'clock' : names.includes('Time') && lammpsTimes[style] ? 'Time' : names.includes('Step') ? 'Step' : names[0], y: [y], relative: 'none', frames: false};
     };
-    const same = runs.length > 1 && runs.every(r => r.header.join() === runs[0].header.join()), datasets = [];
-    if (same) datasets.push(make({header: runs[0].header, rows: runs.flatMap(r => r.rows)}, 'all', 'All runs together'));
-    runs.forEach((r, i) => datasets.push(make(r, `run${i + 1}`, runs.length > 1 ? `Run ${i + 1} (${r.rows.length.toLocaleString()} rows)` : 'Thermo output')));
+    const count = r => { const at = r.header.indexOf('Step'); return at < 0 ? 0 : r.rows.at(-1)[at] - r.rows[0][at]; }, plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+    const shared = runs[0].header.filter(key => runs.every(r => r.header.includes(key))), together = runs.length > 1 && shared.length > 1, datasets = [];
+    if (together) datasets.push({...make({header: shared, rows: runs.flatMap(r => { const at = shared.map(key => r.header.indexOf(key)); return r.rows.map(row => at.map(c => row[c])); })}, 'all', 'All runs together'), parts: runs.flatMap((r, i) => r.rows.map(() => `Run ${i + 1}`))});
+    runs.forEach((r, i) => datasets.push(make(r, `run${i + 1}`, runs.length > 1 ? `Run ${i + 1}: ${r.minimize ? 'minimization, ' : ''}${plural(count(r), 'step')}` : 'Thermo output', i)));
     if (atoms) for (const c of datasets.flatMap(d => d.columns)) if (c.absolute) c.atoms = Number(atoms);
-    // The longest run is the most useful first view.
-    const longest = runs.reduce((best, r, i) => r.rows.length > runs[best].rows.length ? i : best, 0);
+    // The longest run is the most useful first view, unless time puts all runs on one axis.
+    const longest = runs.reduce((best, r, i) => r.rows.length > runs[best].rows.length ? i : best, 0), sizes = [...new Set(clocks.filter(c => !c.minimize && c.dt).map(c => c.dt / inside))];
+    const unitName = {real: 'fs', metal: 'ps', electron: 'fs', si: 's', cgs: 's', micro: 'µs', nano: 'ns', lj: 'τ'}[style], small = runs.filter(r => r.minimize).length;
+    const notes = lammpsUnits[style] ? [] : [`This log uses “${style}” units, so values are shown as written.`];
+    if (adaptive && clocked) notes.push('fix dt/reset changes the timestep during the run and this log has no Time column, so time cannot be worked out. Add “time” to thermo_style to get it.');
+    else if (clocked && !sizes.length && runs.some(r => !r.minimize)) notes.push('This file does not say what the timestep is. To plot against time, enter it under Axes.');
     return {
-      kind: 'lammps-log', program: 'LAMMPS', version, frames: [], frequencies: [], criteria: null, notes: lammpsUnits[style] ? [] : [`This log uses “${style}” units, so values are shown as written.`],
+      kind: 'lammps-log', program: 'LAMMPS', version, frames: [], frequencies: [], criteria: null, notes,
       status: error ? {state: 'failed', text: error} : finished ? {state: 'ok', text: 'LAMMPS finished normally'} : {state: 'incomplete', text: 'No “Total wall time” line: the run stopped early or is still going'},
-      checks: [...warnings].slice(0, 5).map(text => ({ok: false, neutral: true, text: `Warning: ${text}`})),
-      facts: [['Units', style], ...(atoms ? [['Atoms', Number(atoms).toLocaleString()]] : []), ['Runs', String(runs.length)]], datasets, start: datasets[same ? longest + 1 : longest].id,
+      checks: [...warnings].slice(0, 20).map(text => ({ok: false, neutral: true, text: `Warning: ${text}`})),
+      facts: [['Units', style], ...(atoms ? [['Atoms', Number(atoms).toLocaleString()]] : []), ['Runs', small ? `${runs.length - small} and ${plural(small, 'minimization')}` : String(runs.length)], ...(sizes.length ? [['Timestep', `${sizes.join(', ')} ${unitName}${assumed ? ' (LAMMPS default)' : ''}`]] : [])],
+      datasets, start: datasets[together ? datasets[0].x === 'clock' || datasets[0].x === 'Time' ? 0 : longest + 1 : longest].id,
     };
   }};
 }
