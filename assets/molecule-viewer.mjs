@@ -9,6 +9,7 @@ import {parseXyz, indexXyz, readXyzFrame, parseCif, parsePoscar, parseCube, stru
 import {createRdf, meanSquaredDisplacement, toCsv, scaleColor, colorScales, categoryColor} from './molecule-plots.mjs?v=3';
 import {createPlotter} from './molecule-plotter.mjs?v=1';
 import {detectResult, looksLikeTable, hasStructure, readResult, xyzResult, vibrationFrames, comparePair, column} from './molecule-results.mjs?v=1';
+import {countOpened, countUse, watchUse} from './molecule-usage.mjs?v=1';
 
 export const animationWidths = [640, 960, 1280, 1920, 2560, 3840];
 export const videoFrameRates = [24, 30, 60];
@@ -2025,8 +2026,12 @@ if (typeof document !== 'undefined') {
       const outputs = known.filter(({format}) => format === 'output' || format === 'log').length;
       if (outputs > 1) message(`Opened ${outputs} output files. To plot them together, use Axes → Compare all open files.`);
       if (share) setShare(share);
+      else countOpened(known.map(({format, output}) => format === 'output' || format === 'log' ? output : format));
       return true;
-    } catch (error) { if (error.message !== 'Loading cancelled.') message(error.message, true); return false; }
+    } catch (error) {
+      if (error.message !== 'Loading cancelled.') { message(error.message, true); if (!share) countUse('open-failed'); }
+      return false;
+    }
   }
 
   // Program output: the geometry of every step becomes a trajectory, and the numbers go to the Results and plot panels.
@@ -2208,6 +2213,7 @@ if (typeof document !== 'undefined') {
 
   // Drag and drop: structure files and saved scenes can be dropped onto the viewer.
   const dropZone = $('molecule-stage');
+  watchUse();
   let dragDepth = 0;
   const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
   dropZone.addEventListener('dragenter', event => { if (!hasFiles(event)) return; event.preventDefault(); dragDepth++; $('molecule-drop').hidden = false; });

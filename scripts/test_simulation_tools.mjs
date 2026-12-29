@@ -184,3 +184,20 @@ if (process.argv[2] && existsSync(process.argv[2])) {
   for (const e of real.events) console.log(`${e.type} ${ids[e.i]}-${ids[e.j]} at frame ${e.frame}, step ${e.timestep}`);
 }
 console.log('Bonds, periodic geometry, formats, and analysis checks passed');
+
+// Feature counts: only fixed names leave the page, never the page query, the referrer, or unknown names.
+{
+  const {countOpened, countUse} = await import('../assets/molecule-usage.mjs');
+  const sent = [], before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {sendBeacon: url => sent.push(new URL(url))}});
+  globalThis.window = {};
+  countOpened(['orca']); assert.equal(sent.length, 0);
+  let blocked = 'localhost';
+  window.goatcounter = {filter: () => blocked, url: vars => `https://counter.test/count?${new URLSearchParams({p: vars.path, t: vars.title, e: vars.event, q: '?smiles=SECRET', r: 'https://secret.test/'})}`};
+  countOpened(['orca']); assert.equal(sent.length, 0);
+  blocked = false;
+  countOpened(['orca', 'orca', 'secret-file.out']); countUse('save-png'); countUse('save-png');
+  assert.deepEqual(sent.map(url => url.searchParams.get('p')), ['viewer-open-orca', 'viewer-save-png']);
+  assert.ok(sent.every(url => !/secret/i.test(url.href) && url.searchParams.get('e') === 'true'));
+  delete globalThis.window; if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator;
+}

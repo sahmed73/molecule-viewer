@@ -55,6 +55,10 @@ that the cartoon drawing of every example has exactly the file's atoms and bonds
 - Structure files (LAMMPS data, dump, and bond files, XYZ and extended XYZ, CIF, POSCAR,
   Gaussian cube, MOL/SDF, PDB) are read in the browser and never
   uploaded.
+- `assets/molecule-usage.mjs` counts which features are used (file type opened, export
+  type, demo) as events in the website's GoatCounter. Only fixed names from that file are
+  sent, never file names, contents, SMILES, or addresses. Embedded viewers, local previews,
+  and browsers that opted out on the website's stats page are not counted.
 - The Analyze panel measures distances, angles, and dihedrals, by default with the nearest
   periodic image at each step; distance units are the file's units. LAMMPS atom ID, type, molecule ID, and charge are available
   where present, and atoms can be filtered by type or molecule ID.
